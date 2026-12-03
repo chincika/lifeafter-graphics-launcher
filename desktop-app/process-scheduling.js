@@ -1,4 +1,5 @@
 const PRESET_NAMES = Object.freeze([
+  '超极致画质',
   '2K 120',
   '1080p 120',
   '1080p 60',
@@ -13,6 +14,7 @@ const PRIORITIES = Object.freeze(['idle', 'belowNormal', 'normal', 'aboveNormal'
 const CPU_MODES = Object.freeze(['system', 'all', 'performance', 'efficiency', 'custom']);
 
 const DEFAULT_PROCESS_POLICIES = Object.freeze({
+  '超极致画质': Object.freeze({ priority: 'high', cpuMode: 'all', cpuSetIds: [], excludeCpu0: false }),
   '2K 120': Object.freeze({ priority: 'high', cpuMode: 'all', cpuSetIds: [], excludeCpu0: false }),
   '1080p 120': Object.freeze({ priority: 'high', cpuMode: 'all', cpuSetIds: [], excludeCpu0: false }),
   '1080p 60': Object.freeze({ priority: 'normal', cpuMode: 'system', cpuSetIds: [], excludeCpu0: false }),

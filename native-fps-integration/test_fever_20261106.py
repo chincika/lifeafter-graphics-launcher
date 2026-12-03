@@ -128,16 +128,13 @@ def main():
         offset,size,raw_size=MANAGER; slot=read_at(lc,offset,size)
         raw=bytearray(lz4.block.decompress(slot,uncompressed_size=raw_size))
         _,records=read_module(raw)
-        targets={'SettingManager.init_preset_render_qualities','SettingManager.get_default_frame',
-                 'SettingManager.adjust_fps_and_apply_frame_prediction','SettingManager.set_frame_rate',
-                 'SettingManager.get_setting_frame_rate','SettingManager.get_default_frame_rate_index'}
-        position,length,node=next(item for item in records if item[2].fields['qualname'].value not in targets)
-        raw[position+4+node.fields['qualname'].end]^=1
+        position,length,node=next(item for item in records if item[2].fields['qualname'].value == 'SettingManager.get_default_frame')
+        raw[position+4+node.fields['code'].start+5]^=1
         compressed=lz4.block.compress(bytes(raw),mode='high_compression',compression=12,store_size=False)
         assert len(compressed)<=size
         altered=pad_lz4_to_fixed_size(compressed,bytes(raw),size)
         write_at(lc,offset,altered); unknown=digest(lc)
-        assert '来源未知' in call(root,'apply',False) and digest(lc)==unknown
+        assert '兼容性检查' in call(root,'apply',False) and digest(lc)==unknown
         write_at(lc,offset,slot); assert digest(lc)==EXPECTED
 
         original_table_byte=read_at(table,85081088,1)

@@ -57,6 +57,15 @@ function selectPortableAsset(release) {
     /^LifeAfter-Graphics-Launcher-.*\.exe$/i.test(String(asset?.name || '')));
 }
 
+// The setup filename deliberately does not match legacy portable clients'
+// broad LifeAfter-Graphics-Launcher-*.exe fallback.
+function selectInstallerAsset(release) {
+  const assets = Array.isArray(release?.assets) ? release.assets : [];
+  const version = String(release?.tag_name || '').replace(/^v/i, '');
+  if (!parseVersion(version)) return undefined;
+  return assets.find(asset => asset?.name === `LifeAfterLauncher-Setup-${version}.exe`);
+}
+
 function digestFromText(text, assetName) {
   for (const line of String(text || '').split(/\r?\n/)) {
     const match = line.match(/^\s*([a-f0-9]{64})\s+[* ]?(.+?)\s*$/i);
@@ -124,6 +133,7 @@ class UpdateService {
   constructor(options) {
     this.currentVersion = String(options.currentVersion || '0.0.0');
     this.repo = String(options.repo);
+    this.installKind = options.installKind === 'installed' ? 'installed' : 'portable';
     this.dataDir = options.dataDir;
     this.fetch = options.fetchImpl || globalThis.fetch;
     this.onStateChanged = options.onStateChanged || (() => {});
@@ -131,6 +141,8 @@ class UpdateService {
       phase: 'idle',
       currentVersion: this.currentVersion,
       latestVersion: '',
+      installKind: this.installKind,
+      releaseNotes: '',
       progress: 0,
       message: '尚未检查更新',
       releaseUrl: '',
@@ -187,9 +199,10 @@ class UpdateService {
     });
     try {
       const preview = Boolean(parseVersion(this.currentVersion)?.pre);
+      const selectAsset = this.installKind === 'installed' ? selectInstallerAsset : selectPortableAsset;
       const response = await this.request(`https://api.github.com/repos/${this.repo}/releases${preview ? '?per_page=100' : '/latest'}`);
       const release = preview ? (Array.isArray(response) ? response : [])
-        .filter(item => !item.draft && parseVersion(item.tag_name) && selectPortableAsset(item))
+        .filter(item => !item.draft && parseVersion(item.tag_name) && selectAsset(item))
         .reduce((best, item) => !best || isNewerVersion(item.tag_name, best.tag_name) ? item : best, null) : response;
       if (!release) throw new Error('GitHub Release 未提供有效版本。');
       const latestVersion = String(release.tag_name || release.name || '').replace(/^v/i, '');
@@ -204,14 +217,17 @@ class UpdateService {
             phase: 'current',
             latestVersion,
             releaseUrl,
+            releaseNotes: String(release.body || '').slice(0, 20000),
             progress: 100,
             message: `当前已是最新版本 v${this.currentVersion}`
           })
         };
       }
-      const asset = selectPortableAsset(release);
+      const asset = selectAsset(release);
       if (!asset?.browser_download_url) {
-        throw new Error('最新 Release 中没有找到 Windows 便携版 EXE。');
+        throw new Error(this.installKind === 'installed'
+          ? '最新 Release 中没有找到与版本匹配的 Windows 安装包。'
+          : '最新 Release 中没有找到 Windows 便携版 EXE。');
       }
       const expectedDigest = await this.expectedDigest(release, asset);
       if (!expectedDigest) {
@@ -221,6 +237,7 @@ class UpdateService {
         phase: 'available',
         latestVersion,
         releaseUrl,
+        releaseNotes: String(release.body || '').slice(0, 20000),
         message: `发现新版本 v${latestVersion}`
       });
       return { ok: true, updateAvailable: true, release, asset, expectedDigest };
@@ -501,6 +518,7 @@ module.exports = {
   isNewerVersion,
   schedulePortableReplacement,
   selectPortableAsset,
+  selectInstallerAsset,
   sha256File,
   shouldCheckForUpdates,
   versionParts

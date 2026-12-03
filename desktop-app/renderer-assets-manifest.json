@@ -1,0 +1,76 @@
+{
+  "assets": [
+    {
+      "name": "app.js",
+      "sha256": "A65047F825E2B5709DBAC3BD183197DB62ACC10A89C39765A9E14BA57B9CD385"
+    },
+    {
+      "name": "assets/app-icon.png",
+      "sha256": "FAFA9C6149207B62481161ECCCE514A45C366018222A656BDCBD3A8808347CD3"
+    },
+    {
+      "name": "assets/app.ico",
+      "sha256": "FC341A5B68424ABC56F5029B9252164EE8417ABBAFEA3084BDF1D5C0AFF2EE98"
+    },
+    {
+      "name": "assets/cover.png",
+      "sha256": "49EE921F55B565AA22AB130A6E4F2E73B6FA4054568B0043266E2AFAB4E1E556"
+    },
+    {
+      "name": "assets/installed-background.png",
+      "sha256": "BCA8C1D5B9B54ED421A7F01C96E57282BFA903696FBEAC199905CF7A6129C993"
+    },
+    {
+      "name": "assets/lifeafter-logo.png",
+      "sha256": "3373DC78525268AB02E9F4F7C7A4C66167717C50A376F058D4D97F1458E22C00"
+    },
+    {
+      "name": "assets/support-coffee.png",
+      "sha256": "FE79C3950C790756A9941C04828D6A14B789A0FB873119CB5F1E3BEB76EEE819"
+    },
+    {
+      "name": "base.css",
+      "sha256": "50B48845FC54DD9E33B188A71C712AF21A20F6D0C6B011C8285432CFA0DA325D"
+    },
+    {
+      "name": "fluent.css",
+      "sha256": "9BC3E39CB58840E0F30518BB796C4055B88B6D8F88C9E37E016FFA86D48C9851"
+    },
+    {
+      "name": "glass.css",
+      "sha256": "40D25CDFBE8C965DC177B13EBF9B8F892C965A72CEF6BD30AD9DEC63FF6B20EF"
+    },
+    {
+      "name": "index.html",
+      "sha256": "BBB55A5CC3161A6138A409BC553DA1DA111DD2B0DEE3483D6447E478BCDA5BC7"
+    },
+    {
+      "name": "installed.css",
+      "sha256": "A475FB718DC429BB4ED97DE8E774CE2E652B9C069CE9B345DB012B2CFA38623E"
+    },
+    {
+      "name": "remote/app.js",
+      "sha256": "8679B0A4D6BDDFEFBCFDBE290BDB994D7828B92EB112876381FF813581C2DB7D"
+    },
+    {
+      "name": "remote/index.html",
+      "sha256": "5C3E25A0B09BAFF7D47BAC974E790B6A0A352D54648E466C37628E93059463C1"
+    },
+    {
+      "name": "remote/styles.css",
+      "sha256": "551548FAAC837AEC5C19EA385A9F8963785D99EDA104B971B24383636B88267D"
+    },
+    {
+      "name": "styles.css",
+      "sha256": "930BBDBF13E6E02C0FDF7E18C4763573729877121C45E4650E7141AF56274547"
+    },
+    {
+      "name": "theme.js",
+      "sha256": "7A3F7320E795876C0CD32A2A88E12576980E83B41BBF3FC39DEE0230BCBE15A4"
+    },
+    {
+      "name": "tokens.css",
+      "sha256": "4D91D4BF3EE116A43430A47C0E8A81F066117C6870AB094F80499511D47E341B"
+    }
+  ]
+}

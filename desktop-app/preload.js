@@ -7,14 +7,15 @@ contextBridge.exposeInMainWorld('launcher', {
   scanGameRoots: () => ipcRenderer.invoke('launcher:scan-roots'),
   switchGameRoot: (root) => ipcRenderer.invoke('launcher:switch-root', root),
   removeGameRoot: (root) => ipcRenderer.invoke('launcher:remove-root', root),
-  applyPreset: (preset, launch, performanceMode = false) =>
-    ipcRenderer.invoke('launcher:apply-preset', { preset, launch, performanceMode }),
+  applyPreset: (preset, launch, performanceMode = false, role = '') =>
+    ipcRenderer.invoke('launcher:apply-preset', { preset, launch, performanceMode, role }),
   setPerformanceMode: (enabled) => ipcRenderer.invoke('launcher:set-performance-mode', enabled),
   getProcessScheduling: () => ipcRenderer.invoke('launcher:get-process-scheduling'),
   saveProcessPolicy: (preset, policy) =>
     ipcRenderer.invoke('launcher:save-process-policy', { preset, policy }),
   readSummary: () => ipcRenderer.invoke('launcher:read-summary'),
   getInstances: () => ipcRenderer.invoke('launcher:get-instances'),
+  setPrimaryInstance: (pid) => ipcRenderer.invoke('launcher:set-primary-instance', pid),
   restoreLatest: () => ipcRenderer.invoke('launcher:restore-latest'),
   restoreFactory: () => ipcRenderer.invoke('launcher:restore-factory'),
   cleanBackups: () => ipcRenderer.invoke('launcher:clean-backups'),
@@ -27,6 +28,7 @@ contextBridge.exposeInMainWorld('launcher', {
   openNativeFpsBackups: () => ipcRenderer.invoke('launcher:open-native-fps-backups'),
   getFpsConsent: () => ipcRenderer.invoke('launcher:fps-consent-status'),
   getNotices: (history = false, requireConsent = false) => ipcRenderer.invoke('launcher:get-notices', history, requireConsent),
+  getNoticeArchive: () => ipcRenderer.invoke('launcher:get-notice-archive'),
   noticePresented: (item) => ipcRenderer.send('launcher:notice-presented', item),
   acknowledgeNotice: (payload) => ipcRenderer.invoke('launcher:ack-notice', payload),
   acceptFpsConsent: (version) => ipcRenderer.invoke('launcher:fps-consent-accept', version),
@@ -44,6 +46,8 @@ contextBridge.exposeInMainWorld('launcher', {
   setUpdateFrequency: (frequency) =>
     ipcRenderer.invoke('launcher:set-update-frequency', frequency),
   checkForUpdates: () => ipcRenderer.invoke('launcher:check-for-updates'),
+  confirmInstalledUpdate: () => ipcRenderer.invoke('launcher:confirm-installed-update'),
+  postponeInstalledUpdate: () => ipcRenderer.invoke('launcher:postpone-installed-update'),
   exportHistory: (range) => ipcRenderer.invoke('launcher:export-history', range),
   openHistoryFolder: () => ipcRenderer.invoke('launcher:open-history-folder'),
   getBackgroundState: () => ipcRenderer.invoke('launcher:get-background-state'),
@@ -68,6 +72,11 @@ contextBridge.exposeInMainWorld('launcher', {
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on('launcher:update-state', listener);
     return () => ipcRenderer.removeListener('launcher:update-state', listener);
+  },
+  onBackupMigration: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('launcher:backup-migration', listener);
+    return () => ipcRenderer.removeListener('launcher:backup-migration', listener);
   },
   onNoticesUpdated: (callback) => {
     const listener = () => callback();

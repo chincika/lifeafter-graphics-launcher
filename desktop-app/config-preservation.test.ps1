@@ -45,6 +45,7 @@ $configDir = Join-Path $gameRoot 'Documents\configs'
 $testBackend = Join-Path $runtimeDir 'LifeAfterBackend.exe'
 $pcPath = Join-Path $configDir 'pcconfig'
 $qualityPath = Join-Path $configDir 'qualityconfig'
+$optPath = Join-Path $configDir 'optconfig'
 
 try {
     New-Item -ItemType Directory -Path $runtimeDir, $configDir -Force | Out-Null
@@ -59,6 +60,8 @@ try {
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($pcPath, $pcFixture.Trim(), $utf8NoBom)
     [System.IO.File]::WriteAllText($qualityPath, $qualityFixture, $utf8NoBom)
+    $optFixture = '{"yingguang_sen":0.5,"illum_auto_switch":1,"other":{"value":42}}'
+    [System.IO.File]::WriteAllText($optPath, $optFixture, $utf8NoBom)
 
     $originalPc = Read-Json $pcPath
     $originalQuality = Read-Json $qualityPath
@@ -70,9 +73,13 @@ try {
 
     $cases = @(
         @{ Preset = '2K 120'; Width = 2560; Height = 1440; Frame = 4 },
+        @{ Preset = '1080p 120'; Width = 1920; Height = 1080; Frame = 4 },
+        @{ Preset = '1080p 60'; Width = 1920; Height = 1080; Frame = 2 },
+        @{ Preset = '900p 120'; Width = 1600; Height = 900; Frame = 4 },
+        @{ Preset = '900p 60'; Width = 1600; Height = 900; Frame = 2 },
+        @{ Preset = '720p 60'; Width = 1280; Height = 720; Frame = 2 },
         @{ Preset = '540p 25'; Width = 960; Height = 540; Frame = 0 },
-        @{ Preset = '540p 60'; Width = 960; Height = 540; Frame = 2 },
-        @{ Preset = '900p 60'; Width = 1600; Height = 900; Frame = 2 }
+        @{ Preset = '540p 60'; Width = 960; Height = 540; Frame = 2 }
     )
 
     foreach ($case in $cases) {
@@ -87,10 +94,13 @@ try {
         Assert-Preserved $originalQuality $actualQuality @('frame') "qualityconfig after $($case.Preset)"
         Assert-Equal "$($case.Preset) resolution" @($case.Width, $case.Height) $actualPc.resolution
         Assert-Equal "$($case.Preset) frame" $case.Frame $actualQuality.frame
+        if ([System.IO.File]::ReadAllText($optPath, [System.Text.Encoding]::UTF8) -cne $optFixture) {
+            throw "optconfig changed after $($case.Preset)"
+        }
     }
 
     $summary = (& $testBackend --read-summary) -join "`n"
-    if ($summary -notmatch '900p 60') {
+    if ($summary -notmatch '540p 60') {
         throw "Preset detection did not use resolution/frame-only semantics: $summary"
     }
 

@@ -47,7 +47,17 @@ def write_at(path, pos, value):
     with path.open('r+b') as f: f.seek(pos); f.write(value); f.flush(); os.fsync(f.fileno())
 
 def command(exe, args, ok=True):
-    result = subprocess.run([str(exe), *args], capture_output=True, encoding='utf-8-sig', timeout=300)
+    env = {
+        **os.environ,
+        'LIFEAFTER_SAVED_ROOT_FILE': str(exe.parent / 'LifeAfterLauncher.path'),
+        'LIFEAFTER_PROFILE_BACKUP_DIR': str(exe.parent / 'profile-backups'),
+        'LIFEAFTER_LAUNCHER_DATA_DIR': str(exe.parent / 'logs'),
+    }
+    if args[0] == '--apply':
+        root = Path(Path(env['LIFEAFTER_SAVED_ROOT_FILE']).read_text(encoding='utf-8')).resolve()
+        if root != (exe.parent.parent / 'game').resolve():
+            raise AssertionError('Preset test is not bound to its private fixture.')
+    result = subprocess.run([str(exe), *args], capture_output=True, encoding='utf-8-sig', timeout=300, env=env)
     if (result.returncode == 0) != ok: raise AssertionError((args, result.returncode, result.stdout, result.stderr))
     return result.stdout if ok else result.stderr
 
@@ -142,8 +152,7 @@ def main():
 
         stock=mutate_manager(lc,'unrelated'); unknown=digest(lc)
         quality.write_text('{"frame":10,"other":{"frame":7}}',encoding='utf-8')
-        assert '来源未知' in call(exe,root,'status',False)
-        assert '来源未知' in call(exe,root,'apply',False) and digest(lc)==unknown
+        assert call(exe,root,'status')['state']=='official'
         assert call(exe,root,'repair-startup')['state']=='startup-repaired' and digest(lc)==unknown
         assert json.loads(quality.read_text())=={'frame':4,'other':{'frame':7}}
         # The normal 120 preset uses the same fallback before writing settings.

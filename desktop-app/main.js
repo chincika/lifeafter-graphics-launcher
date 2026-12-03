@@ -11,6 +11,7 @@ const {
   Tray
 } = require('electron');
 const { execFile } = require('node:child_process');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -21,8 +22,16 @@ const {
   inspectInstallation
 } = require('./game-installations-store');
 const { HistoryStore } = require('./history-store');
+const { InstanceIdentity } = require('./instance-identity');
+const { prepareInstalledData } = require('./installed-data');
+const { InstalledUpdateConsent } = require('./installed-update-consent');
+const { ComponentHotfix, INTERVAL: COMPONENT_CHECK_INTERVAL } = require('./component-hotfix');
+const COMPONENT_PUBLIC_KEY = require('./component-public-key');
+const { GameBackupMigration, gameBackupPaths } = require('./game-backup-migration');
+const { scheduleInstalledUpdate, waitForInstalledUpdateWorker } = require('./installer-update');
 const { LanStatusServer } = require('./lan-status-server');
 const { MonitorService } = require('./monitor-service');
+const { portableExecutablePath } = require('./portable-runtime');
 const { ProcessSchedulingService } = require('./process-scheduling');
 const { SettingsStore } = require('./settings-store');
 const { RemoteNotices, NOTICE_CHECK_INTERVAL_MS } = require('./remote-notices');
@@ -31,7 +40,8 @@ let remoteNotices = null;
 const SECURITY_BUILD = 4;
 let startupNoticeCheck = null;
 let securityNoticePresented = false;
-function requiredSecurityUpdate() { return remoteNotices?.requiredUpdate(SECURITY_BUILD); }
+function effectiveSecurityBuild() { return Math.max(SECURITY_BUILD, componentHotfix?.securityBuild() || 0); }
+function requiredSecurityUpdate() { return remoteNotices?.requiredUpdate(effectiveSecurityBuild()); }
 function notifyActiveNotices() {
   if (!remoteNotices?.unpresented().length && !(requiredSecurityUpdate() && !securityNoticePresented)) return;
   const win = createWindow();
@@ -44,6 +54,7 @@ function notifyActiveNotices() {
 async function refreshNotices({ force = false } = {}) {
   await remoteNotices.check({ force });
   notifyActiveNotices();
+  broadcast('launcher:notices-updated');
   broadcastUpdateState();
 }
 async function checkSecurityPolicy() {
@@ -66,13 +77,18 @@ const {
 const execFileAsync = promisify(execFile);
 const cpuHistory = new Map();
 let gameInstallationsStore = null;
+let instanceIdentity = null;
 let historyStore = null;
 let settingsStore = null;
 let monitorService = null;
 let processSchedulingService = null;
 let lanServer = null;
 let updateService = null;
+let componentHotfix = null;
+let gameBackupMigration = null;
+const installedUpdateConsent = new InstalledUpdateConsent();
 let updateCheckInFlight = null;
+let updateConsentInFlight = null;
 let pendingUpdate = null;
 let updateInstallationScheduled = false;
 let mainWindow = null;
@@ -88,13 +104,38 @@ let cachedQrDataUrl = '';
 let stableBackendDir = '';
 const isTraySmoke = process.argv.includes('--tray-smoke');
 const isRuntimeSmoke = process.argv.includes('--runtime-smoke') || isTraySmoke;
-if (isRuntimeSmoke && process.env.LAUNCHER_SMOKE_USER_DATA) {
-  app.setPath('userData', path.resolve(process.env.LAUNCHER_SMOKE_USER_DATA));
-}
+const isInstalledDataSmoke = isRuntimeSmoke && process.env.LAUNCHER_SMOKE_USE_INSTALL_DATA === '1';
+const defaultUserDataPath = app.getPath('userData');
+let installedDataState = null;
+let startupDataError = null;
+try {
+  const testInstalledData = isInstalledDataSmoke;
+  if (testInstalledData && (!app.isPackaged || installKind() !== 'installed' ||
+      !process.env.LAUNCHER_SMOKE_LEGACY_DIR || !process.env.LAUNCHER_SMOKE_LOCAL_LEGACY_DIR || !process.env.LAUNCHER_SMOKE_REPORT)) {
+    throw new Error('安装目录隔离测试缺少必要参数。');
+  }
+  if (testInstalledData || (!isRuntimeSmoke && installKind() === 'installed')) {
+    installedDataState = prepareInstalledData({ installRoot: path.dirname(process.execPath),
+      legacyDir: testInstalledData ? process.env.LAUNCHER_SMOKE_LEGACY_DIR : defaultUserDataPath,
+      legacyLocalDir: testInstalledData ? process.env.LAUNCHER_SMOKE_LOCAL_LEGACY_DIR : path.join(process.env.LOCALAPPDATA || path.join(path.dirname(app.getPath('appData')), 'Local'), 'LifeAfterGraphicsLauncher') });
+    const userData = installedDataState.dataDir;
+    fs.mkdirSync(path.join(userData, 'logs'), { recursive: true });
+    fs.mkdirSync(path.join(userData, 'crashDumps'), { recursive: true });
+    app.setPath('userData', userData);
+    app.setPath('sessionData', userData);
+    app.setPath('logs', path.join(userData, 'logs'));
+    app.setPath('crashDumps', path.join(userData, 'crashDumps'));
+  } else if (isRuntimeSmoke && process.env.LAUNCHER_SMOKE_USER_DATA) {
+    app.setPath('userData', path.resolve(process.env.LAUNCHER_SMOKE_USER_DATA));
+  }
+} catch (error) { startupDataError = error; }
 app.disableHardwareAcceleration();
-const hasSingleInstanceLock = app.requestSingleInstanceLock();
+const hasSingleInstanceLock = !startupDataError && app.requestSingleInstanceLock();
 
-if (!hasSingleInstanceLock) {
+if (startupDataError) {
+  dialog.showErrorBox('无法准备安装目录中的数据', `${startupDataError.message || startupDataError}\n\n请确认安装目录可写，并关闭旧版启动器后重试。旧数据未删除。`);
+  app.quit();
+} else if (!hasSingleInstanceLock) {
   app.quit();
 }
 
@@ -105,7 +146,11 @@ function bundledBackendDir() {
 }
 
 function backendDir() {
-  return stableBackendDir || bundledBackendDir();
+  return componentHotfix?.resolve('backend') || stableBackendDir || bundledBackendDir();
+}
+
+function rendererDir() {
+  return componentHotfix?.resolve('renderer') || path.join(__dirname, 'renderer');
 }
 
 function prepareBackendRuntime() {
@@ -114,12 +159,12 @@ function prepareBackendRuntime() {
     return stableBackendDir;
   }
   const manifest = require('./runtime-assets-manifest.json');
-  const targetDir = path.join(
-    app.getPath('userData'),
-    'runtime',
-    `v${app.getVersion()}`,
-    'backend'
-  );
+  const runtimeRoot = process.env.LIFEAFTER_RUNTIME_BACKEND_ROOT
+    ? path.resolve(process.env.LIFEAFTER_RUNTIME_BACKEND_ROOT)
+    : path.join(app.getPath('userData'), 'runtime');
+  const targetDir = process.env.LIFEAFTER_USE_BUNDLED_BACKEND === '1'
+    ? bundledBackendDir()
+    : path.join(runtimeRoot, `v${app.getVersion()}`, 'backend');
   ensureRuntimeAssets({
     sourceDir: bundledBackendDir(),
     targetDir,
@@ -225,6 +270,10 @@ function installationSnapshot(scan = null) {
 
 function publicUpdateState() {
   const settings = settingsStore?.get() || {};
+  let lastInstallResult = null;
+  if (installKind() === 'installed') {
+    try { lastInstallResult = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'updates', 'last-installed-update-result.json'), 'utf8')); } catch {}
+  }
   return {
     ...(updateService?.publicState() || {
       phase: 'idle',
@@ -237,41 +286,61 @@ function publicUpdateState() {
       error: ''
     }),
     frequency: settings.updateFrequency || 'startup',
+    ...(installKind() === 'installed' ? installedUpdateConsent.publicState() : { awaitingConsent: false }),
     mandatory: Boolean(requiredSecurityUpdate()),
-    securityBuild: SECURITY_BUILD,
+    securityBuild: effectiveSecurityBuild(),
+    lastInstallResult,
+    components: componentHotfix?.publicState() || null,
     lastCheckedAt: Number(settings.lastUpdateCheckAt) || 0,
-    automaticInstallSupported: Boolean(app.isPackaged && process.env.PORTABLE_EXECUTABLE_FILE)
+    automaticInstallSupported: Boolean(app.isPackaged && (installKind() === 'installed' || portableExecutablePath()))
   };
+}
+
+function installKind() {
+  return app.isPackaged && require('./package.json').lifeafterDistribution === 'installed'
+    ? 'installed' : 'portable';
 }
 
 function broadcastUpdateState() {
   broadcast('launcher:update-state', publicUpdateState());
 }
 
-function installPendingUpdate() {
+async function installPendingUpdate() {
   if (!pendingUpdate || isRuntimeSmoke) return { ok: false, deferred: true };
   if (updateInstallationScheduled) return { ok: true, scheduled: true };
-  const scheduled = schedulePortableReplacement({
-    downloadedPath: pendingUpdate.downloadedPath,
-    expectedDigest: pendingUpdate.expectedDigest,
-    portablePath: process.env.PORTABLE_EXECUTABLE_FILE,
-    currentPid: process.pid,
-    scriptDir: path.join(app.getPath('userData'), 'updates')
-  });
+  const common = { downloadedPath: pendingUpdate.downloadedPath,
+    expectedDigest: pendingUpdate.expectedDigest, currentPid: process.pid,
+    scriptDir: path.join(app.getPath('userData'), 'updates') };
+  let scheduled;
+  try {
+    scheduled = installKind() === 'installed'
+      ? scheduleInstalledUpdate({ ...common, installedPath: process.execPath })
+      : schedulePortableReplacement({ ...common, portablePath: portableExecutablePath() });
+  } catch (error) { scheduled = { ok: false, error: error?.message || String(error) }; }
   if (!scheduled.ok) {
     updateService.updateState({
       phase: 'error',
-      message: '无法自动替换当前版本',
+      message: '无法启动自动更新',
       error: scheduled.error
     });
     return scheduled;
+  }
+  updateInstallationScheduled = true;
+  if (installKind() === 'installed') {
+    updateService.updateState({ phase: 'installing', progress: 100, message: '正在准备安装更新…' });
+    const ready = await waitForInstalledUpdateWorker(scheduled.readyPath, scheduled.readyToken);
+    if (!ready) {
+      updateInstallationScheduled = false;
+      const error = '更新程序未能启动，启动器仍在运行。请重试或手动下载安装包。';
+      updateService.updateState({ phase: 'error', message: '无法启动自动更新', error });
+      return { ok: false, error };
+    }
   }
   updateService.updateState({
     phase: 'installing',
     progress: 100,
     message: `正在安装 v${pendingUpdate.latestVersion}，启动器即将重启…`
   });
-  updateInstallationScheduled = true;
   pendingUpdate = null;
   setTimeout(() => {
     quitApplication().catch(() => {
@@ -303,12 +372,17 @@ async function checkForUpdates({ manual = false, mandatory = false } = {}) {
     if (!checked.ok || !checked.updateAvailable) {
       return { ...checked, data: publicUpdateState() };
     }
-    if (!app.isPackaged || !process.env.PORTABLE_EXECUTABLE_FILE) {
+    if (!app.isPackaged || (installKind() === 'portable' && !portableExecutablePath())) {
       updateService.updateState({
         phase: 'available',
         message: `发现 v${String(checked.release.tag_name).replace(/^v/i, '')}；便携版打包后可自动安装`
       });
       return { ok: true, updateAvailable: true, data: publicUpdateState() };
+    }
+    if (installKind() === 'installed') {
+      installedUpdateConsent.offer(checked, manual);
+      broadcastUpdateState();
+      return { ok: true, updateAvailable: true, awaitingConsent: true, data: publicUpdateState() };
     }
     const latestVersion = String(checked.release.tag_name).replace(/^v/i, '');
     const downloaded = await updateService.download(
@@ -322,7 +396,7 @@ async function checkForUpdates({ manual = false, mandatory = false } = {}) {
       downloadedPath: downloaded.path,
       expectedDigest: downloaded.digest
     };
-    const install = installPendingUpdate();
+    const install = await installPendingUpdate();
     return {
       ok: install.ok,
       updateAvailable: true,
@@ -337,6 +411,26 @@ async function checkForUpdates({ manual = false, mandatory = false } = {}) {
   } finally {
     updateCheckInFlight = null;
   }
+}
+
+async function confirmInstalledUpdate() {
+  if (installKind() !== 'installed') return { ok: false, error: '当前不是安装版。' };
+  if (updateConsentInFlight) return updateConsentInFlight;
+  const offer = installedUpdateConsent.current();
+  if (!offer) return { ok: false, error: '请先检查可用更新。' };
+  const required = requiredSecurityUpdate();
+  if (required && require('./update-service').isNewerVersion(required.minimumVersion, offer.version)) {
+    return { ok: false, error: '当前更新不满足安全策略，请重新检查更新。' };
+  }
+  updateConsentInFlight = (async () => {
+    const downloaded = await updateService.download(offer.asset, offer.expectedDigest, offer.version);
+    if (!downloaded.ok) return { ...downloaded, data: publicUpdateState() };
+    pendingUpdate = { latestVersion: offer.version, downloadedPath: downloaded.path, expectedDigest: downloaded.digest };
+    installedUpdateConsent.clear();
+    const result = await installPendingUpdate();
+    return { ...result, data: publicUpdateState() };
+  })();
+  try { return await updateConsentInFlight; } finally { updateConsentInFlight = null; }
 }
 
 async function activateGameRoot(root, source = 'manual') {
@@ -367,6 +461,15 @@ async function activateGameRoot(root, source = 'manual') {
 
 async function runBackend(args, timeout = 30000) {
   try {
+    const root = args[0] === '--set-root' ? String(args[1] || '') : readSavedRoot();
+    let backupPaths = null;
+    if (installKind() === 'installed' && gameBackupMigration) {
+      const needsBackups = new Set(['--set-root', '--apply', '--restore-latest', '--restore-factory', '--clean-backups',
+        '--set-tiaozi', '--fps-status', '--fps-apply', '--fps-restore', '--fps-clean-backups']);
+      const requiresBackup = needsBackups.has(args[0]) || String(args[0]).startsWith('--native-fps-');
+      if (requiresBackup && !root) return { ok: false, error: '请先选择游戏目录并完成备份迁移。' };
+      if (root) backupPaths = requiresBackup ? await gameBackupMigration.ensure(root) : gameBackupPaths(app.getPath('userData'), root);
+    }
     const { stdout, stderr } = await execFileAsync(backendPath(), args, {
       windowsHide: true,
       timeout,
@@ -374,8 +477,17 @@ async function runBackend(args, timeout = 30000) {
       maxBuffer: 1024 * 1024 * 4,
       env: {
         ...process.env,
-        LIFEAFTER_PROTECTED_BACKUP_ROOT: readSavedRoot()
-          ? path.join(readSavedRoot(), '帧率解锁备份', '接管模式') : '',
+        ...(installKind() === 'installed' ? {
+          LIFEAFTER_SAVED_ROOT_FILE: persistentRootPath(),
+          LIFEAFTER_LAUNCHER_DATA_DIR: path.join(app.getPath('userData'), 'logs'),
+          LIFEAFTER_FPS_CONSENT_FILE: path.join(app.getPath('userData'), 'legacy-local', 'fps-consent.txt'),
+          LIFEAFTER_ADDITIONAL_FPS_PROFILE_ROOT: path.join(app.getPath('userData'), 'legacy-local', 'auto-fps-profiles'),
+          ...(backupPaths ? { LIFEAFTER_PROFILE_BACKUP_DIR: backupPaths.profile,
+            LIFEAFTER_FPS_BACKUP_DIR: backupPaths.transactions,
+            LIFEAFTER_NATIVE_FPS_BACKUP_DIR: backupPaths.native } : {})
+        } : {}),
+        LIFEAFTER_PROTECTED_BACKUP_ROOT: backupPaths ? backupPaths.protected : root
+          ? path.join(root, '帧率解锁备份', '接管模式') : '',
         LIFEAFTER_LEGACY_FPS_PROFILE_ROOT: path.join(app.getPath('userData'), 'auto-fps-profiles')
       }
     });
@@ -428,12 +540,13 @@ async function captureInstances() {
   }
 }
 
+function decorateInstances(snapshot) {
+  const scheduled = processSchedulingService ? processSchedulingService.decorateSnapshot(snapshot) : snapshot;
+  return instanceIdentity ? instanceIdentity.observe(scheduled) : scheduled;
+}
+
 function publicSnapshot(snapshot = monitorService?.getSnapshot()) {
-  const source = processSchedulingService
-    ? processSchedulingService.decorateSnapshot(
-        snapshot || { capturedAt: Date.now(), instances: [] }
-      )
-    : snapshot || { capturedAt: Date.now(), instances: [] };
+  const source = decorateInstances(snapshot || { capturedAt: Date.now(), instances: [] });
   return {
     appVersion: app.getVersion(),
     generatedAt: Date.now(),
@@ -441,6 +554,7 @@ function publicSnapshot(snapshot = monitorService?.getSnapshot()) {
     fpsTakeoverTarget: readFpsPreference(),
     instances: (source.instances || []).map(item => ({
       pid: Number(item.pid) || 0,
+      isPrimary: item.isPrimary === true,
       name: String(item.name || ''),
       width: Number(item.width) || 0,
       height: Number(item.height) || 0,
@@ -491,6 +605,7 @@ async function nativeFpsOperation(operation) {
   if (!result.ok) return result;
   try {
     const data = JSON.parse(result.text);
+    data.followAvailable = installKind() === 'installed' && data.followAvailable === true;
     return data.ok ? { ok: true, data } : { ok: false, error: data.error || '游戏内帧率状态不可用' };
   } catch (error) { return { ok: false, error: `帧率状态解析失败：${error.message}` }; }
 }
@@ -657,7 +772,11 @@ function hideWindowToTray() {
 }
 
 function applyAutoStart(enabled) {
-  const executablePath = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+  const portablePath = portableExecutablePath();
+  if (enabled && process.env.LIFEAFTER_OUTER_PORTABLE_FILE && !portablePath) {
+    throw new Error('找不到原来的单文件启动器，请重新打开后再设置开机启动。');
+  }
+  const executablePath = portablePath || process.execPath;
   app.setLoginItemSettings({
     openAtLogin: Boolean(enabled),
     path: executablePath,
@@ -713,7 +832,9 @@ function createWindow() {
 
   mainWindow = win;
   win.setMenu(null);
-  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', event => event.preventDefault());
+  win.loadFile(path.join(rendererDir(), 'index.html'));
   win.once('ready-to-show', () => {
     if (win.isDestroyed()) return;
     if (isRuntimeSmoke && !isTraySmoke) return;
@@ -767,8 +888,8 @@ ipcMain.handle('launcher:init', async () => {
   if (selectedRoot) {
     const selectedRecord = gameInstallationsStore.list()
       .find(item => item.root.toLocaleLowerCase('en-US') === selectedRoot.toLocaleLowerCase('en-US'));
-    await runBackend(['--set-root', selectedRoot], 10000);
-    persistActiveRoot(selectedRoot, selectedRecord?.source || 'auto');
+    const selected = await runBackend(['--set-root', selectedRoot], 10000);
+    if (selected.ok) persistActiveRoot(selectedRoot, selectedRecord?.source || 'auto');
   }
   const [rootResult, summary, instances, fpsStatus, background, processScheduling] = await Promise.all([
     runBackend(['--get-root'], 10000),
@@ -786,7 +907,7 @@ ipcMain.handle('launcher:init', async () => {
     ok: true,
     root: detectedRoot,
     summary: summary.ok ? summary.text : '未找到游戏目录',
-    instances: instances.ok ? instances.data : { instances: [] },
+    instances: instances.ok ? decorateInstances(instances.data) : { instances: [] },
     fpsStatus: fpsStatus.ok ? fpsStatus.data : { ok: false, error: fpsStatus.error },
     fpsTargetPreference: readFpsPreference(),
     performanceMode: settingsStore.get().performanceMode,
@@ -841,11 +962,18 @@ ipcMain.handle('launcher:remove-root', (_event, root) => {
 ipcMain.handle('launcher:apply-preset', async (_event, payload) => {
   const preset = String(payload.preset || '');
   const args = ['--apply', preset];
-  const existingPids = payload.launch
-    ? monitorService.getSnapshot().instances.map(item => Number(item.pid))
-    : [];
+  let beforeLaunch = monitorService.getSnapshot();
+  let canIdentifyMain = false;
+  if (payload.launch && payload.role === 'main') {
+    const fresh = await monitorService.refreshNow();
+    if (fresh.ok) { beforeLaunch = fresh.data; canIdentifyMain = true; }
+  }
+  const existingPids = payload.launch ? beforeLaunch.instances.map(item => Number(item.pid)) : [];
+  const launchStartedAt = Date.now();
   if (payload.launch) {
     args.push('--launch');
+    if (installKind() === 'installed' && !requiredSecurityUpdate() &&
+        !remoteNotices?.pending().some(item => item.type === 'disclaimer')) args.push('--auto-native-fps');
     if (payload.performanceMode === true) {
       const mode = launchModeState();
       if (!mode.performanceAvailable) {
@@ -857,9 +985,10 @@ ipcMain.handle('launcher:apply-preset', async (_event, payload) => {
       args.push('--performance');
     }
   }
-  const result = await runBackend(args, 60000);
+  const result = await runBackend(args, args.includes('--auto-native-fps') ? 300000 : 60000);
   if (result.ok && payload.launch) {
     processSchedulingService.queueLaunch(preset, existingPids);
+    if (canIdentifyMain) instanceIdentity?.queueMainLaunch(existingPids, launchStartedAt);
     for (const delay of [500, 1800, 4000, 8000]) {
       const timer = setTimeout(() => monitorService.refreshNow(), delay);
       timer.unref?.();
@@ -889,7 +1018,21 @@ ipcMain.handle('launcher:save-process-policy', (_event, payload) =>
   ));
 
 ipcMain.handle('launcher:read-summary', () => runBackend(['--read-summary'], 10000));
-ipcMain.handle('launcher:get-instances', () => monitorService.refreshNow());
+ipcMain.handle('launcher:get-instances', async () => {
+  const result = await monitorService.refreshNow();
+  return result.ok ? { ...result, data: decorateInstances(result.data) } : result;
+});
+ipcMain.handle('launcher:set-primary-instance', (_event, selectedPid) => {
+  const snapshot = monitorService.getSnapshot();
+  const instance = snapshot.instances.find(item => Number(item.pid) === Number(selectedPid));
+  if (!instance) return { ok: false, error: '该实例已退出，请刷新后重试。' };
+  try {
+    if (!instanceIdentity.select(instance, snapshot.capturedAt)) return { ok: false, error: '实例标识无效。' };
+    const data = decorateInstances(snapshot);
+    broadcast('launcher:instances-updated', data);
+    return { ok: true, data };
+  } catch (error) { return { ok: false, error: error?.message || String(error) }; }
+});
 ipcMain.handle('launcher:restore-latest', () => runBackend(['--restore-latest'], 20000));
 ipcMain.handle('launcher:restore-factory', () => runBackend(['--restore-factory'], 20000));
 ipcMain.handle('launcher:clean-backups', () => runBackend(['--clean-backups'], 20000));
@@ -900,7 +1043,7 @@ ipcMain.handle('launcher:get-native-fps-status', () => nativeFpsOperation('statu
 ipcMain.handle('launcher:apply-native-fps', async () => {
   if (requiredSecurityUpdate()) return { ok: false, error: '必须更新安全版本后才能继续应用帧率解锁；恢复官方帧率不受限制。' };
   if (remoteNotices?.pending().some(item => item.type === 'disclaimer')) return { ok: false, error: '请先阅读并同意新的远程免责声明' };
-  return nativeFpsOperation('apply');
+  return nativeFpsOperation(installKind() === 'installed' ? 'enable-follow' : 'apply');
 });
 ipcMain.handle('launcher:restore-native-fps', () => nativeFpsOperation('restore'));
 ipcMain.handle('launcher:repair-native-fps-startup', () => nativeFpsOperation('repair-startup'));
@@ -930,9 +1073,13 @@ ipcMain.handle('launcher:restore-fps', async () => {
 });
 ipcMain.handle('launcher:get-notices', (_event, history, requireConsent) => ({
   ok: true, messages: [
-    ...(!requireConsent && requiredSecurityUpdate() && (history || !securityNoticePresented) ? [{ id: '__security_update', version: String(requiredSecurityUpdate().minimumBuild), digest: 'security-policy', type: 'notice', title: '必须安装安全更新', body: '启动器将自动下载并安装安全更新。更新完成前不能新增或切换帧率解锁；仍可恢复官方帧率。' }] : []),
+    ...(!requireConsent && requiredSecurityUpdate() && (history || !securityNoticePresented) ? [{ id: '__security_update', version: String(requiredSecurityUpdate().minimumBuild), digest: 'security-policy', type: 'notice', title: '必须安装安全更新', body: installKind() === 'installed' ? '请确认安装安全更新。更新完成前不能新增或切换帧率解锁；仍可恢复官方帧率。' : '启动器将自动下载并安装安全更新。更新完成前不能新增或切换帧率解锁；仍可恢复官方帧率。' }] : []),
     ...(remoteNotices ? (history ? remoteNotices.messages() : requireConsent ? remoteNotices.pending() : remoteNotices.unpresented()) : [])
   ]
+}));
+ipcMain.handle('launcher:get-notice-archive', () => ({
+  ok: true,
+  messages: remoteNotices?.historyMessages() || []
 }));
 ipcMain.on('launcher:notice-presented', (event, payload) => {
   if (event.sender !== mainWindow?.webContents || !payload) return;
@@ -950,7 +1097,9 @@ ipcMain.handle('launcher:clean-fps-backups', () =>
 ipcMain.handle('launcher:open-backups', async () => {
   const root = readSavedRoot();
   if (!root) return { ok: false, error: '请先选择游戏目录' };
-  const target = path.join(root, 'Documents', 'configs', 'profile_backups');
+  let target;
+  try { target = gameBackupMigration ? (await gameBackupMigration.ensure(root)).profile : path.join(root, 'Documents', 'configs', 'profile_backups'); }
+  catch (error) { return { ok: false, error: error.message }; }
   fs.mkdirSync(target, { recursive: true });
   const error = await shell.openPath(target);
   return error ? { ok: false, error } : { ok: true };
@@ -958,8 +1107,9 @@ ipcMain.handle('launcher:open-backups', async () => {
 
 ipcMain.handle('launcher:open-log', async () => {
   const root = readSavedRoot();
-  if (!root) return { ok: false, error: '请先选择游戏目录' };
-  const target = path.join(root, 'Documents', 'configs', 'launcher_data', 'LifeAfterLauncher.log');
+  if (!root && installKind() !== 'installed') return { ok: false, error: '请先选择游戏目录' };
+  const target = installKind() === 'installed' ? path.join(app.getPath('userData'), 'logs', 'LifeAfterLauncher.log')
+    : path.join(root, 'Documents', 'configs', 'launcher_data', 'LifeAfterLauncher.log');
   if (!fs.existsSync(target)) return { ok: false, error: '日志文件尚未生成' };
   const error = await shell.openPath(target);
   return error ? { ok: false, error } : { ok: true };
@@ -1016,6 +1166,12 @@ ipcMain.handle('launcher:set-update-frequency', (_event, frequency) => {
 
 ipcMain.handle('launcher:check-for-updates', () =>
   checkForUpdates({ manual: true }));
+ipcMain.handle('launcher:confirm-installed-update', () => confirmInstalledUpdate());
+ipcMain.handle('launcher:postpone-installed-update', () => {
+  const ok = installedUpdateConsent.postpone();
+  if (ok) broadcastUpdateState();
+  return { ok, data: publicUpdateState() };
+});
 
 ipcMain.handle('launcher:get-background-state', () => backgroundState());
 
@@ -1072,7 +1228,9 @@ ipcMain.handle('launcher:copy-text', (_event, value) => {
 ipcMain.handle('launcher:open-fps-backups', async () => {
   const root = readSavedRoot();
   if (!root) return { ok: false, error: '请先选择游戏目录' };
-  const target = path.join(root, 'Documents', 'fps_unlock_backups');
+  let target;
+  try { target = gameBackupMigration ? (await gameBackupMigration.ensure(root)).transactions : path.join(root, 'Documents', 'fps_unlock_backups'); }
+  catch (error) { return { ok: false, error: error.message }; }
   fs.mkdirSync(target, { recursive: true });
   const error = await shell.openPath(target);
   return error ? { ok: false, error } : { ok: true };
@@ -1081,7 +1239,9 @@ ipcMain.handle('launcher:open-fps-backups', async () => {
 ipcMain.handle('launcher:open-fps-protected-backups', async () => {
   const root = readSavedRoot();
   if (!root) return { ok: false, error: '请先选择游戏目录' };
-  const target = path.join(root, '帧率解锁备份', '接管模式');
+  let target;
+  try { target = gameBackupMigration ? (await gameBackupMigration.ensure(root)).protected : path.join(root, '帧率解锁备份', '接管模式'); }
+  catch (error) { return { ok: false, error: error.message }; }
   fs.mkdirSync(target, { recursive: true });
   const error = await shell.openPath(target);
   return error ? { ok: false, error } : { ok: true };
@@ -1090,7 +1250,9 @@ ipcMain.handle('launcher:open-fps-protected-backups', async () => {
 ipcMain.handle('launcher:open-native-fps-backups', async () => {
   const root = readSavedRoot();
   if (!root) return { ok: false, error: '请先选择游戏目录' };
-  const target = path.join(root, '帧率解锁备份', '游戏内档位');
+  let target;
+  try { target = gameBackupMigration ? (await gameBackupMigration.ensure(root)).native : path.join(root, '帧率解锁备份', '游戏内档位'); }
+  catch (error) { return { ok: false, error: error.message }; }
   fs.mkdirSync(target, { recursive: true });
   const error = await shell.openPath(target);
   return error ? { ok: false, error } : { ok: true };
@@ -1110,13 +1272,46 @@ app.whenReady().then(async () => {
   }
   gameInstallationsStore = new GameInstallationsStore(installationsPath());
   settingsStore = new SettingsStore(settingsPath());
+  instanceIdentity = new InstanceIdentity({ settingsStore });
+  if (installKind() === 'installed') {
+    gameBackupMigration = new GameBackupMigration({ dataDir: app.getPath('userData'),
+      resolveLegacyProtectionId: async root => {
+        // Use the bundled backend's exact .NET path normalization, including
+        // Unicode case handling, matching the identifier used by old builds.
+        const result = await execFileAsync(path.join(bundledBackendDir(), 'LifeAfterBackend.exe'),
+          ['--fps-install-id', root], { windowsHide: true, timeout: 10000, encoding: 'utf8', maxBuffer: 4096 });
+        const id = String(result.stdout || '').replace(/^\uFEFF/, '').trim();
+        if (!/^[A-F0-9]{16}$/.test(id)) throw new Error('无法确认旧版安全备份所属的游戏目录。');
+        return id;
+      },
+      onStateChanged: state => broadcast('launcher:backup-migration', state) });
+    componentHotfix = new ComponentHotfix({ dataDir: app.getPath('userData'), currentVersion: app.getVersion(),
+      publicKey: COMPONENT_PUBLIC_KEY,
+      base: { backend: { sourceDir: bundledBackendDir(), assets: require('./runtime-assets-manifest.json').assets },
+        renderer: { sourceDir: path.join(__dirname, 'renderer'), assets: require('./renderer-assets-manifest.json').assets } },
+      fetchImpl: (...args) => net.fetch(...args) });
+  }
   remoteNotices = new RemoteNotices({ dataDir: app.getPath('userData'), publicKey: NOTICE_PUBLIC_KEY, currentVersion: app.getVersion(), fetchImpl: (...args) => net.fetch(...args) });
   cleanupUpdateCache(app.getPath('userData'), app.getVersion());
+  const smokeUpdateBytes = Buffer.from('isolated update fixture');
+  let smokeUpdateDownloads = 0;
+  const smokeUpdateScenario = isRuntimeSmoke && isInstalledDataSmoke && process.env.LAUNCHER_SMOKE_UPDATE_SCENARIO === '1';
+  const updateFetch = smokeUpdateScenario ? async url => {
+    if (String(url).includes('api.github.com/repos/')) {
+      const name = 'LifeAfterLauncher-Setup-9.0.0.exe';
+      return new Response(JSON.stringify({ tag_name: 'v9.0.0', html_url: 'https://example.invalid/release', body: 'isolated fixture',
+        assets: [{ name, size: smokeUpdateBytes.length, digest: `sha256:${crypto.createHash('sha256').update(smokeUpdateBytes).digest('hex')}`,
+          browser_download_url: `https://fixture.invalid/${name}` }] }), { status: 200 });
+    }
+    smokeUpdateDownloads += 1;
+    return new Response(smokeUpdateBytes, { status: 200 });
+  } : (...args) => net.fetch(...args);
   updateService = new UpdateService({
     currentVersion: app.getVersion(),
+    installKind: installKind(),
     repo: 'chincika/lifeafter-graphics-launcher',
     dataDir: app.getPath('userData'),
-    fetchImpl: (...args) => net.fetch(...args),
+    fetchImpl: updateFetch,
     onStateChanged: broadcastUpdateState
   });
   historyStore = new HistoryStore(path.join(app.getPath('userData'), 'history'));
@@ -1131,7 +1326,7 @@ app.whenReady().then(async () => {
   });
   lanServer = new LanStatusServer({
     settingsStore,
-    staticDir: path.join(__dirname, 'renderer', 'remote'),
+    staticDir: path.join(rendererDir(), 'remote'),
     statusProvider: publicSnapshot,
     historyProvider: publicHistory,
     onClientCountChanged: count => monitorService.setRemoteClientCount(count),
@@ -1141,13 +1336,13 @@ app.whenReady().then(async () => {
     }
   });
   monitorService.on('snapshot', snapshot => {
-    const decorated = processSchedulingService.decorateSnapshot(snapshot);
+    const decorated = decorateInstances(snapshot);
     broadcast('launcher:instances-updated', decorated);
     lanServer.pushSnapshot(decorated);
     updateTrayMenu();
     processSchedulingService.handleSnapshot(snapshot).then(changed => {
       if (!changed) return;
-      const updated = processSchedulingService.decorateSnapshot(
+      const updated = decorateInstances(
         monitorService.getSnapshot()
       );
       broadcast('launcher:instances-updated', updated);
@@ -1169,6 +1364,19 @@ app.whenReady().then(async () => {
 
   if (!process.argv.includes('--background') || isRuntimeSmoke) createWindow();
   if (!isRuntimeSmoke) {
+    if (componentHotfix) {
+      const checkComponents = () => componentHotfix.check().then(result => {
+        if (result.changed?.includes('renderer')) componentHotfix.status.message += ' 界面修复将在下次启动时生效。';
+        if (result.changed?.includes('backend')) {
+          if (!requiredSecurityUpdate() && installedUpdateConsent.current()?.version === app.getVersion()) installedUpdateConsent.clear();
+          notifyActiveNotices();
+          broadcast('launcher:notices-updated');
+        }
+        broadcastUpdateState();
+      }).catch(() => {});
+      setTimeout(checkComponents, 5000).unref();
+      setInterval(checkComponents, COMPONENT_CHECK_INTERVAL).unref();
+    }
     startRequiredChecks({
       showCached: notifyActiveNotices,
       checkNotices: refreshNotices,
@@ -1180,6 +1388,31 @@ app.whenReady().then(async () => {
     });
   }
   if (isRuntimeSmoke) {
+    let updateConsentSmoke = null;
+    if (smokeUpdateScenario) {
+      const offer = await checkForUpdates({ manual: true });
+      const before = smokeUpdateDownloads;
+      const postponed = installedUpdateConsent.postpone();
+      const afterPostpone = smokeUpdateDownloads;
+      const accepted = await confirmInstalledUpdate();
+      updateConsentSmoke = { offered: offer.ok && offer.awaitingConsent === true, before, postponed,
+        afterPostpone, afterAccept: smokeUpdateDownloads, deferred: accepted.deferred === true };
+    }
+    if ((process.env.LAUNCHER_SMOKE_USER_DATA || isInstalledDataSmoke) && process.env.LAUNCHER_SMOKE_REPORT) {
+      const report = {
+        appVersion: app.getVersion(),
+        installKind: installKind(),
+        defaultUserDataPath,
+        userDataPath: app.getPath('userData'),
+        installedDataState: installedDataState?.state || '',
+        updateConsentSmoke,
+        historySessions: historyStore.sessions.length,
+        noticeSequence: remoteNotices.state.sequence,
+        settings: { historyEnabled: settingsStore.get().historyEnabled,
+          autoStart: settingsStore.get().autoStart, primaryAccount: settingsStore.get().primaryAccount }
+      };
+      fs.writeFileSync(path.resolve(process.env.LAUNCHER_SMOKE_REPORT), JSON.stringify(report, null, 2), 'utf8');
+    }
     setTimeout(() => {
       if (isTraySmoke) {
         const trayHealthy = Boolean(tray && !tray.isDestroyed());

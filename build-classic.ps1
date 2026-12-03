@@ -79,9 +79,13 @@ try {
         $arguments += "/resource:$path,$name"
     }
     $arguments += '/resource:native-fps-integration\adaptive-contract.json,adaptive-contract.json'
+    $arguments += '/resource:config-reference\20261129-super-extreme\qualityconfig.json,super-extreme-qualityconfig.json'
+    $arguments += '/resource:config-reference\20261129-super-extreme\optconfig-graphics.json,super-extreme-optconfig.json'
     $arguments += 'LifeAfterPresetLauncher.cs'
+    $arguments += 'BackupRetention.cs'
     $arguments += 'native-fps-integration\NativeFpsTool.cs'
     $arguments += 'native-fps-integration\NativeFpsAdaptive.cs'
+    $arguments += 'native-fps-integration\NativeFpsFunctionContracts.cs'
 
     & $csc @arguments
     if ($LASTEXITCODE -ne 0) {

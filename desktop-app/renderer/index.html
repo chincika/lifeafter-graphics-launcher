@@ -3,12 +3,14 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'">
   <meta name="description" content="明日之后本地画质预设、游戏启动、多开调度与实例状态工具。">
   <title>明日之后画质启动器</title>
   <script src="theme.js"></script>
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="fluent.css">
   <link rel="stylesheet" href="glass.css">
+  <link rel="stylesheet" href="installed.css">
 </head>
 <body>
   <svg class="icon-sprite" aria-hidden="true">
@@ -37,6 +39,9 @@
     <symbol id="i-server" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="7" rx="2"/><rect x="4" y="14" width="16" height="7" rx="2"/><path d="M8 7h.01M8 18h.01M12 7h5M12 18h5"/></symbol>
     <symbol id="i-phone" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M10 18h4"/></symbol>
     <symbol id="i-coffee" viewBox="0 0 24 24"><path d="M5 8h12v6a5 5 0 0 1-5 5h-2a5 5 0 0 1-5-5V8Z"/><path d="M17 10h2a3 3 0 0 1 0 6h-2M8 4c0 1 1 1 1 2M12 3c0 1 1 1 1 2"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16h12l-1.4-2V9a4.6 4.6 0 0 0-9.2 0v5L6 16ZM10 19a2 2 0 0 0 4 0"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-crown" viewBox="0 0 24 24"><path d="m3 7 4 3 5-6 5 6 4-3-2 11H5L3 7Zm2 14h14"/></symbol>
   </svg>
 
   <div class="application app">
@@ -71,10 +76,13 @@
         <button class="nav-item nav" data-view="tools" aria-label="工具">
           <svg aria-hidden="true"><use href="#i-wrench"/></svg><span>工具</span>
         </button>
+        <button class="nav-item nav" data-view="messages" aria-label="消息与更新">
+          <svg aria-hidden="true"><use href="#i-bell"/></svg><span>消息与更新</span>
+        </button>
       </nav>
       <div class="sidebar-foot">
         <button class="icon-button" id="aboutButton" aria-label="关于"><svg aria-hidden="true"><use href="#i-info"/></svg></button>
-        <span id="sidebarVersion">v2.8.1</span>
+        <span id="sidebarVersion">v3.0</span>
       </div>
     </aside>
 
@@ -91,6 +99,7 @@
                       <span id="schedulingSummary">调度：高 · 性能核心</span>
                       <svg aria-hidden="true"><use href="#i-chevron"/></svg>
                     </button>
+        <div id="heroPathSlot"></div>
         <button class="path-pill game-location" id="chooseRootButton">
           <span class="path-icon"><svg aria-hidden="true"><use href="#i-folder"/></svg></span>
           <span class="path-copy">
@@ -132,6 +141,7 @@
       <section id="launchView" class="view active">
         <div class="workspace-grid">
           <div class="left-stack">
+            <div id="homeGamePathSlot"></div>
             <section class="glass-card panel preset-card">
               <div class="section-header">
                 <div>
@@ -140,6 +150,7 @@
                 <div class="preset-header-actions">
                   <div class="preset-select-wrap">
                     <select id="presetSelect" aria-label="画质预设">
+                      <option>超极致画质</option>
                       <option>2K 120</option><option>1080p 120</option><option>1080p 60</option>
                       <option>900p 120</option><option>900p 60</option><option>720p 60</option>
                       <option>540p 60</option><option>540p 25</option>
@@ -154,12 +165,13 @@
                   <svg aria-hidden="true"><use href="#i-monitor"/></svg>
                 </div>
                 <div class="preset-details">
-                  <div class="preset-title"><span id="resolutionLabel">2K</span><b>·</b><span id="fpsLabel">120 FPS</span></div>
+                  <div class="preset-title"><span class="preset-emblem" id="presetEmblem" hidden><svg aria-hidden="true"><use href="#i-crown"/></svg></span><span id="resolutionLabel">2K</span><b id="presetSeparator">·</b><span id="fpsLabel">120 FPS</span><span class="preset-recommendation" id="presetRecommendation" hidden>推荐</span></div>
                   <div class="metric-pair">
                     <div><small>分辨率</small><strong id="resolutionValue">2560 × 1440</strong></div>
                     <div><small>帧率上限</small><strong id="fpsValue">120 FPS</strong></div>
                   </div>
                   <div class="quality-tabs quality-choices">
+                    <button data-preset="超极致画质"><svg aria-hidden="true"><use href="#i-star"/></svg><span>超极致画质</span></button>
                     <button data-preset="2K 120"><svg aria-hidden="true"><use href="#i-star"/></svg><span>极致画质</span></button>
                     <button data-preset="1080p 120"><svg aria-hidden="true"><use href="#i-image"/></svg><span>高清画质</span></button>
                     <button data-preset="900p 120"><svg aria-hidden="true"><use href="#i-leaf"/></svg><span>均衡画质</span></button>
@@ -198,26 +210,44 @@
               </div>
               <div id="planRows" class="plan-rows"></div>
               <div class="multi-footer">
-                <label>主号<select id="mainPreset"><option>2K 120</option><option>1080p 120</option><option>1080p 60</option><option>900p 120</option></select></label>
+                <label>主号<select id="mainPreset"><option>2K 120</option><option>超极致画质</option><option>1080p 120</option><option>1080p 60</option><option>900p 120</option></select></label>
                 <label>小号<select id="idlePreset"><option>540p 25</option><option>540p 60</option><option>720p 60</option><option>900p 60</option></select></label>
                 <label>间隔<input id="waitSeconds" type="number" min="5" max="180" value="20"><span>秒</span></label>
                 <button class="button primary accent-button small" id="multiLaunchButton"><svg aria-hidden="true"><use href="#i-layers"/></svg>稳定多开</button>
               </div>
             </section>
-          </div>
-
           <aside class="glass-card panel monitor-card">
             <div class="monitor-pane" id="instancesPanel">
               <div class="section-header compact">
                 <div><h2>实例运行详情</h2></div>
-                <span class="live-badge"><i></i><b id="runningCount">0</b> 运行中</span>
+                <div class="instance-head-actions"><span class="live-badge"><i></i><b id="runningCount">0</b> 运行中</span>
+                  <button class="refresh-button" id="refreshInstances" type="button" aria-label="刷新实例状态" title="刷新状态"><svg aria-hidden="true"><use href="#i-refresh"/></svg></button>
+                  <button class="text-button" id="viewAllInstances" type="button" hidden>查看更多</button></div>
               </div>
               <div id="instanceList" class="instance-list"></div>
-              <button class="refresh-button" id="refreshInstances"><svg aria-hidden="true"><use href="#i-refresh"/></svg>刷新状态</button>
             </div>
 
 
           </aside>
+          </div>
+          <aside class="glass-card panel home-notices" aria-labelledby="homeNoticeTitle">
+            <div class="section-header compact"><div><h2 id="homeNoticeTitle">公告通知</h2></div>
+              <button class="text-button" id="openMessages" type="button">查看全部 <svg aria-hidden="true"><use href="#i-chevron"/></svg></button></div>
+            <div id="homeNoticeList" class="notice-list" tabindex="0" aria-label="公告通知列表"><p class="notice-empty">正在读取公告…</p></div>
+          </aside>
+        </div>
+      </section>
+
+      <section id="multiView" class="view"><div id="multiPlanContainer"></div></section>
+
+      <section id="messagesView" class="view">
+        <div class="messages-layout">
+          <section class="glass-card panel messages-updates"><div class="section-header"><div><h2>程序更新</h2><p>查看版本状态与更新内容</p></div></div>
+            <div class="messages-content-scroll" tabindex="0" aria-label="程序更新内容"><div id="updatesPanelSlot"></div><div class="release-notes"><h3>版本说明</h3><p id="releaseNotes">检查更新后在这里查看版本说明。</p></div></div>
+          </section>
+          <section class="glass-card panel messages-archive"><div class="section-header"><div><h2>公告记录</h2><p>保存在本机的已验证公告</p></div></div>
+            <div id="noticeArchiveList" class="notice-list" tabindex="0" aria-label="公告记录列表"><p class="notice-empty">正在读取公告…</p></div>
+          </section>
         </div>
       </section>
 
@@ -326,7 +356,7 @@
                 <div><i>2</i><span><b>进入显示设置</b><small>在帧数设置中选择所需档位；使用 120 帧预设启动时会保留高帧选择。</small></span></div>
                 <div><i>3</i><span><b>按需恢复</b><small>原有 120 帧及其他官方档位仍可使用。</small></span></div>
               </div>
-              <div class="fps-route-note"><svg aria-hidden="true"><use href="#i-info"/></svg><span>更新后可重新适配已审查的帧率模块；模块来源或内容无法确认时会停止写入。实际帧数取决于设备和游戏场景。</span></div>
+              <div class="fps-route-note"><svg aria-hidden="true"><use href="#i-info"/></svg><span>安装版启用四档后，从启动器启动游戏时会检查新版包体并按需重新适配。帧率函数或数据表不兼容时会暂停写入。</span></div>
             </section>
           </div>
           <aside class="glass-card panel fps-package-card native-fps-package">
@@ -605,11 +635,11 @@
                 <div><input id="tiaoziScale" type="number" min="0.1" max="8" step="0.1" value="1.5"><button id="applyTiaozi">应用</button></div>
               </div>
             </div>
-            <section class="update-panel">
+            <section class="update-panel" id="updatePanel">
               <span class="update-icon"><svg aria-hidden="true"><use href="#i-refresh"/></svg></span>
               <div class="update-copy">
                 <b id="updateStatus">正在读取更新设置…</b>
-                <small id="updateDetail">从 GitHub Release 获取并校验 Windows 便携版</small>
+                <small id="updateDetail">正在读取更新状态</small>
                 <div class="update-progress"><i id="updateProgress"></i></div>
               </div>
               <label class="update-frequency">
@@ -635,7 +665,7 @@
               <p>所有配置与实例数据都只在本机处理。局域网副屏仅提供经过设备配对的只读状态。</p>
               <div class="about-line"><span>界面引擎</span><b>Electron · Fluent UI</b></div>
               <div class="about-line"><span>本地后台</span><b>C# · .NET Framework</b></div>
-              <div class="about-line"><span>版本</span><b id="aboutVersion">v2.8.1 自动适配版</b></div>
+              <div class="about-line"><span>版本</span><b id="aboutVersion">v3.0 安装版</b></div>
             </div>
             <section class="support-card">
               <div class="support-head">
@@ -741,6 +771,26 @@
                 </div>
               </footer>
             </section>
+  <div class="modal-backdrop dialog-layer" id="updatePromptModal" hidden>
+    <section class="dialog update-design-dialog" role="dialog" aria-modal="true" aria-labelledby="updatePromptTitle">
+      <div class="update-design-icon"><svg aria-hidden="true"><use href="#i-refresh"/></svg></div>
+      <h3 id="updatePromptTitle">发现重要更新</h3>
+      <p class="update-design-lead">确认后开始下载并安装，更新完成后将自动重启启动器。</p>
+      <div class="update-design-version"><span>当前版本 <b id="updatePromptCurrent"></b></span><span aria-hidden="true">→</span><span>新版本 <b id="updatePromptNext"></b></span></div>
+      <div class="update-design-copy"><b>本次更新</b><p id="updatePromptNotes"></p></div>
+      <p class="update-design-hint">暂不更新时，部分功能可能受限；涉及安全策略的功能会在更新前暂停。</p>
+      <div class="update-design-actions"><button class="button secondary standard-button" id="postponeUpdate" type="button">暂不更新</button><button class="button primary accent-button" id="confirmUpdate" type="button">立即更新</button></div>
+    </section>
+  </div>
+  <div class="modal-backdrop dialog-layer" id="updateDeclinedModal" hidden>
+    <section class="dialog update-design-dialog" role="alertdialog" aria-modal="true" aria-labelledby="updateDeclinedTitle">
+      <div class="update-design-icon warning"><svg aria-hidden="true"><use href="#i-info"/></svg></div>
+      <h3 id="updateDeclinedTitle">暂不更新的影响</h3>
+      <p class="update-design-lead">继续使用旧版时，部分功能可能无法使用。被安全策略限制的功能在更新前将暂停，仍可恢复官方帧率。</p>
+      <p class="update-design-hint">您可以稍后在“消息与更新”中重新开始升级。</p>
+      <div class="update-design-actions"><button class="button secondary standard-button" id="returnToUpdate" type="button">返回更新</button><button class="button primary accent-button" id="acknowledgePostpone" type="button">了解，暂不更新</button></div>
+    </section>
+  </div>
   <div class="modal-backdrop dialog-layer" id="confirmModal" hidden>
     <div class="modal dialog">
       <div class="modal-icon"><svg aria-hidden="true"><use href="#i-layers"/></svg></div>
@@ -766,6 +816,20 @@
       <label id="noticeAgreement"><input type="checkbox" id="noticeCheck"> 我已阅读并同意上述风险告知</label>
       <div class="modal-actions"><button class="button secondary standard-button" id="noticeLater">稍后处理</button><button class="button primary accent-button" id="noticeConfirm">我知道了</button></div>
     </div>
+  </div>
+  <div class="modal-backdrop dialog-layer" id="instancesModal" hidden>
+    <section class="dialog instances-dialog" role="dialog" aria-modal="true" aria-labelledby="instancesDialogTitle">
+      <header class="instances-dialog-head"><div><h3 id="instancesDialogTitle">全部实例</h3><p id="instancesDialogCount">共 0 个实例</p></div>
+        <button class="icon-button" id="dismissInstances" type="button" aria-label="关闭"><svg aria-hidden="true"><use href="#i-close"/></svg></button></header>
+      <div class="all-instances-list" id="allInstancesList"></div>
+      <footer class="instances-dialog-footer"><button class="button primary accent-button" id="closeInstances" type="button">关闭</button></footer>
+    </section>
+  </div>
+  <div class="modal-backdrop dialog-layer" id="archiveNoticeModal" hidden>
+    <section class="dialog archive-notice-dialog" role="dialog" aria-modal="true" aria-labelledby="archiveNoticeTitle">
+      <h3 id="archiveNoticeTitle"></h3><p id="archiveNoticeBody"></p>
+      <div class="modal-actions"><button class="button primary accent-button" id="closeArchiveNotice" type="button">关闭</button></div>
+    </section>
   </div>
   </div>
   <script src="app.js"></script>

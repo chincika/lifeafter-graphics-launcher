@@ -14,6 +14,8 @@ assert.equal(defaults['540p 25'].cpuMode, 'efficiency');
 assert.equal(defaults['540p 25'].excludeCpu0, false);
 assert.equal(defaults['2K 120'].priority, 'high');
 assert.equal(defaults['2K 120'].cpuMode, 'all');
+assert.equal(defaults['超极致画质'].priority, 'high');
+assert.equal(defaults['超极致画质'].cpuMode, 'all');
 assert.equal(defaults['2K 120'].excludeCpu0, false);
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'lifeafter-process-scheduling-'));
@@ -54,6 +56,8 @@ const runBackend = async args => {
 
 (async () => {
   const service = new ProcessSchedulingService({ runBackend, settingsStore: store });
+  assert.equal(service.savePolicy('超极致画质', { priority: 'aboveNormal', cpuMode: 'all' }).ok, true);
+  assert.equal(store.get().processPolicies['超极致画质'].priority, 'aboveNormal');
   const saved = service.savePolicy('1080p 60', {
     priority: 'aboveNormal',
     cpuMode: 'custom',

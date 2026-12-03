@@ -193,7 +193,7 @@ def test_profile(profile, spec):
     write_at(lc, 100, bytes([old[0] ^ 1]))
     before = digest(lc)
     status = run(root, 'status')
-    assert status['state'] == 'official' and status['adaptation'] == 'reviewed-modules'
+    assert status['state'] == 'official' and status['adaptation'] == 'function-contracts'
     # An updater or game holding an exclusive handle must prevent the write.
     kernel = ctypes.WinDLL('kernel32', use_last_error=True)
     kernel.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32,
@@ -266,24 +266,20 @@ def test_profile(profile, spec):
     assert restored['state'] == 'official' and digest(lc) == before
     assert json.loads(quality.read_text(encoding='utf8')) == {'frame': 4, 'other': {'frame': 7}}
     assert run(root, 'status')['state'] == 'official'
-    # Even a semantically harmless change in an unrelated function is not
-    # accepted as an official module without a reliable provenance source.
+    # A change to the frame lookup bytecode must stop adaptation.
     pos, size, raw_size = spec['manager']
     saved = read_at(lc, pos, size)
     raw = bytearray(lz4.block.decompress(saved, uncompressed_size=raw_size))
     _, records = read_module(raw)
-    offset, length, node = next(x for x in records if x[2].fields['qualname'].value not in {
-        'SettingManager.init_preset_render_qualities', 'SettingManager.get_default_frame',
-        'SettingManager.adjust_fps_and_apply_frame_prediction', 'SettingManager.set_frame_rate',
-        'SettingManager.get_setting_frame_rate', 'SettingManager.get_default_frame_rate_index'})
-    raw[offset + 4 + node.fields['qualname'].end] ^= 1
+    offset, length, node = next(x for x in records if x[2].fields['qualname'].value == 'SettingManager.get_default_frame')
+    raw[offset + 4 + node.fields['code'].start + 5] ^= 1
     compressed = lz4.block.compress(bytes(raw), mode='high_compression', compression=12, store_size=False)
     assert len(compressed) <= size
     changed = pad_lz4_to_fixed_size(compressed, bytes(raw), size)
     write_at(lc, pos, changed)
     unknown_hash = digest(lc)
-    assert '来源未知' in run(root, 'apply', False) and digest(lc) == unknown_hash
-    assert '来源未知' in run(root, 'status', False)
+    assert '兼容性检查' in run(root, 'apply', False) and digest(lc) == unknown_hash
+    assert '兼容性检查' in run(root, 'status', False)
     write_at(lc, pos, saved)
     assert digest(lc) == before
     if profile == 'fever':

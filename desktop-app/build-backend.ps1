@@ -62,9 +62,13 @@ $output = Join-Path $PSScriptRoot 'backend\LifeAfterBackend.exe'
     "/resource:$(Join-Path $root 'native-fps-integration\patches\manager.original.bin'),manager.original.bin" `
     "/resource:$(Join-Path $root 'native-fps-integration\patches\manager.v04.bin'),manager.v04.bin" `
     "/resource:$(Join-Path $root 'native-fps-integration\adaptive-contract.json'),adaptive-contract.json" `
+    "/resource:$(Join-Path $root 'config-reference\20261129-super-extreme\qualityconfig.json'),super-extreme-qualityconfig.json" `
+    "/resource:$(Join-Path $root 'config-reference\20261129-super-extreme\optconfig-graphics.json'),super-extreme-optconfig.json" `
     (Join-Path $root 'LifeAfterPresetLauncher.cs') `
+    (Join-Path $root 'BackupRetention.cs') `
     (Join-Path $root 'native-fps-integration\NativeFpsTool.cs') `
-    (Join-Path $root 'native-fps-integration\NativeFpsAdaptive.cs')
+    (Join-Path $root 'native-fps-integration\NativeFpsAdaptive.cs') `
+    (Join-Path $root 'native-fps-integration\NativeFpsFunctionContracts.cs')
 if ($LASTEXITCODE -ne 0) {
     throw "Backend compilation failed with exit code $LASTEXITCODE"
 }

@@ -69,7 +69,9 @@ class RemoteNotices {
           return;
         }
         const previous = this.state;
-        this.state = { ...previous, envelope, sequence: feed.sequence };
+        const archive = Array.isArray(previous.archive) ? previous.archive.slice(-19) : [];
+        if (previous.envelope) archive.push(previous.envelope);
+        this.state = { ...previous, envelope, sequence: feed.sequence, archive };
         try { this.save(); } catch (error) { this.state = previous; throw error; }
         this.etag = response.headers.get('etag') || '';
       } catch { /* Offline or invalid feeds never replace the last verified cache. */ }
@@ -83,6 +85,25 @@ class RemoteNotices {
       (!item.minVersion || !isNewerVersion(item.minVersion, this.version)) &&
       (!item.maxVersion || !isNewerVersion(this.version, item.maxVersion))
     ).map(item => ({ ...item, digest: crypto.createHash('sha256').update(JSON.stringify(item)).digest('hex') }));
+  }
+  historyMessages() {
+    const active = new Set(this.messages().map(item => `${item.id}:${item.version}:${item.digest}`));
+    const envelopes = [...(Array.isArray(this.state.archive) ? this.state.archive.slice(-20) : []), this.state.envelope].filter(Boolean).reverse();
+    const seen = new Set(); const result = [];
+    for (const envelope of envelopes) {
+      let feed;
+      try { feed = this.verify(envelope); } catch { continue; }
+      for (const item of feed.messages) {
+        if (item.startsAt && Date.parse(item.startsAt) > this.now()) continue;
+        const digest = crypto.createHash('sha256').update(JSON.stringify(item)).digest('hex');
+        const key = `${item.id}:${item.version}:${digest}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        result.push({ ...item, digest, active: active.has(key), sequence: feed.sequence });
+        if (result.length >= 100) return result;
+      }
+    }
+    return result;
   }
   requiredUpdate(build) {
     if (!this.state.envelope) return null;

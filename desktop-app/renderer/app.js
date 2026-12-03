@@ -2,6 +2,7 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
 const presets = {
+  '超极致画质': { label: '2K', resolution: '2560 × 1440', fps: '360 FPS', tone: '超极致画质', superExtreme: true },
   '2K 120': { label: '2K', resolution: '2560 × 1440', fps: '120 FPS', tone: '极致画质' },
   '1080p 120': { label: '1080p', resolution: '1920 × 1080', fps: '120 FPS', tone: '高清画质' },
   '1080p 60': { label: '1080p', resolution: '1920 × 1080', fps: '60 FPS', tone: '高清画质' },
@@ -28,14 +29,20 @@ let nativeFpsStatusLoading = false;
 let backgroundState = null;
 let backgroundLoading = false;
 let updateState = null;
+let lastUpdatePromptSerial = 0;
+let updatePromptPreviousFocus = null;
 let performanceModeAvailable = false;
 let performanceModeLoading = false;
 let gameInstallations = { activeRoot: '', installations: [], scan: null };
+let latestInstances = [];
+let latestNoticeArchive = [];
+let instanceDialogPreviousFocus = null;
 let packageMenuOpen = false;
 let packageScanLoading = false;
 let unsubscribeInstances = null;
 let unsubscribeBackground = null;
 let unsubscribeUpdate = null;
+let unsubscribeBackupMigration = null;
 let processSchedulingState = { topology: null, policies: {} };
 let processSchedulingDraft = null;
 let schedulingPreset = '';
@@ -60,6 +67,7 @@ const cpuModeLabels = {
 };
 
 const recommendedProcessPolicies = {
+  '超极致画质': { priority: 'high', cpuMode: 'all', cpuSetIds: [], excludeCpu0: false },
   '2K 120': { priority: 'high', cpuMode: 'all', cpuSetIds: [], excludeCpu0: false },
   '1080p 120': { priority: 'high', cpuMode: 'all', cpuSetIds: [], excludeCpu0: false },
   '1080p 60': { priority: 'normal', cpuMode: 'system', cpuSetIds: [], excludeCpu0: false },
@@ -414,12 +422,75 @@ function renderUpdateState(state) {
   else if (state.lastCheckedAt) {
     details.push(`上次检查 ${new Date(state.lastCheckedAt).toLocaleString('zh-CN', { hour12: false })}`);
   } else {
-    details.push('从 GitHub Release 获取并校验 Windows 便携版');
+    details.push(state.installKind === 'installed' ? '从 GitHub Release 获取并校验安装包' : '从 GitHub Release 获取并校验便携版');
   }
   if (!state.automaticInstallSupported && state.phase === 'available') {
-    details.push('当前运行方式不支持原位替换');
+    details.push('当前运行方式不支持自动安装');
   }
+  if (state.lastInstallResult?.success === false) details.push('上次更新未完成，可重试或手动安装');
+  if (state.components?.state === 'updated' || state.components?.state === 'rollback') details.push(state.components.message);
   $('#updateDetail').textContent = details.join(' · ');
+  $('#releaseNotes').textContent = state.releaseNotes || '暂无版本说明。';
+  maybeShowInstalledUpdate(state);
+}
+
+function maybeShowInstalledUpdate(state) {
+  const serial = Number(state?.updatePromptSerial) || 0;
+  if (state?.installKind !== 'installed' || !state.awaitingConsent || serial <= lastUpdatePromptSerial ||
+      noticeShowing || !$('#noticeModal').hidden) return;
+  lastUpdatePromptSerial = serial;
+  $('#updatePromptCurrent').textContent = `v${state.currentVersion || '—'}`;
+  $('#updatePromptNext').textContent = `v${state.latestVersion || '—'}`;
+  $('#updatePromptNotes').textContent = state.releaseNotes || '本次更新的详细说明暂不可用。';
+  updatePromptPreviousFocus = document.activeElement;
+  $('#updateDeclinedModal').hidden = true;
+  $('#updatePromptModal').hidden = false;
+  $('#confirmUpdate').focus();
+}
+
+function showUpdateDeclinedWarning() {
+  $('#updatePromptModal').hidden = true;
+  $('#updateDeclinedModal').hidden = false;
+  $('#acknowledgePostpone').focus();
+}
+
+function returnToUpdatePrompt() {
+  $('#updateDeclinedModal').hidden = true;
+  $('#updatePromptModal').hidden = false;
+  $('#confirmUpdate').focus();
+}
+
+function closeUpdatePrompts() {
+  $('#updatePromptModal').hidden = true;
+  $('#updateDeclinedModal').hidden = true;
+  updatePromptPreviousFocus?.focus();
+  updatePromptPreviousFocus = null;
+}
+
+async function acknowledgePostponedUpdate() {
+  const button = $('#acknowledgePostpone');
+  button.disabled = true;
+  try {
+    const result = await window.launcher.postponeInstalledUpdate();
+    if (!result.ok) { setActivity('无法暂缓更新', result.error || '请重新检查更新。', 'error'); return; }
+    closeUpdatePrompts();
+    if (result.data) renderUpdateState(result.data);
+    setActivity('已暂不更新', '部分功能可能受限，可在消息与更新中重新检查。');
+  } catch (error) { setActivity('无法暂缓更新', error?.message || String(error), 'error'); }
+  finally { button.disabled = false; }
+}
+
+async function acceptInstalledUpdate() {
+  const button = $('#confirmUpdate');
+  button.disabled = true;
+  closeUpdatePrompts();
+  try {
+    const result = await window.launcher.confirmInstalledUpdate();
+    if (result.data) renderUpdateState(result.data);
+    if (!result.ok) setActivity('更新未能开始', result.error || '请重新检查更新。', 'error');
+    else if (result.scheduled) setActivity('更新即将安装', '启动器将自动重启。');
+  } catch (error) { setActivity('更新未能开始', error?.message || String(error), 'error'); }
+  finally { button.disabled = false; }
 }
 
 async function setUpdateFrequency(frequency) {
@@ -707,6 +778,14 @@ function setBusy(value, activeButton) {
 }
 
 function fpsPresentation(preset) {
+  if (preset.superExtreme) {
+    if (!nativeFpsStatus) return { title: '最高 360 FPS', detail: '未启用游戏内四档时为 120 FPS' };
+    if (nativeFpsStatus.state === 'native' && !nativeFpsStatus.updatePending) {
+      return { title: '360 FPS', detail: '配置 360 FPS' };
+    }
+    if (nativeFpsStatus.state === 'partial') return { title: '需先恢复', detail: '帧率包体操作未完成' };
+    return { title: '120 FPS', detail: '未启用四档，配置 120 FPS' };
+  }
   const native120 = preset.fps === '120 FPS';
   if (native120 && ['native', 'prototype'].includes(nativeFpsStatus?.state)) {
     return { title: '游戏内帧率', detail: '120 预设 · 优先保留游戏内高帧选择' };
@@ -731,8 +810,12 @@ function updatePreset(value) {
   const preset = presets[value] || presets['2K 120'];
   const fps = fpsPresentation(preset);
   $('#presetSelect').value = value;
-  $('#resolutionLabel').textContent = preset.label;
+  $('#resolutionLabel').textContent = preset.superExtreme ? '超极致画质' : preset.label;
   $('#fpsLabel').textContent = fps.title;
+  $('#fpsLabel').hidden = preset.superExtreme === true;
+  $('#presetSeparator').hidden = preset.superExtreme === true;
+  $('#presetEmblem').hidden = preset.superExtreme !== true;
+  $('#presetRecommendation').hidden = preset.superExtreme !== true;
   $('#resolutionValue').textContent = preset.resolution;
   $('#fpsValue').textContent = fps.detail;
   $$('.quality-tabs button').forEach(button => {
@@ -780,7 +863,7 @@ function renderPlanRows() {
     button.addEventListener('click', async () => {
       const index = Number(button.dataset.runIndex);
       const preset = index === 0 ? $('#mainPreset').value : $('#idlePreset').value;
-      await applyPreset(preset, true, button);
+      await applyPreset(preset, true, button, index === 0 ? 'main' : '');
     });
   });
 }
@@ -875,42 +958,78 @@ async function loadHistory(range = currentHistoryRange, silent = false) {
   }
 }
 
-function renderInstances(payload) {
-  const instances = payload?.instances || [];
-  $('#runningCount').textContent = instances.length;
-  const list = $('#instanceList');
-  if (!instances.length) {
-    list.innerHTML = `<div class="empty-state">
-      ${icon('monitor')}
-      <b>启动游戏后将自动显示</b>
-      <span>支持最多 4 个窗口实时监控</span>
-    </div>`;
-    return;
-  }
+function instanceName(item) {
+  const name = String(item.name || '').trim();
+  return !name || name === '主号' || /^小号\s*\d*$/u.test(name)
+    ? `实例 ${Number(item.pid) || '—'}` : name;
+}
 
-  list.innerHTML = instances.slice(0, 4).map((item, index) => {
-    const name = item.name || (index === 0 ? '主号' : `小号 ${index}`);
-    const cpu = Math.max(0, Math.min(100, Number(item.cpuPercent) || 0));
-    const memoryGb = Number(item.workingSetBytes || 0) / 1073741824;
-    const memoryRatio = Math.max(2, Math.min(100, memoryGb / 8 * 100));
-    const profile = presetForResolution(item.width, item.height, index);
-    const resolution = item.width && item.height ? `${item.width} × ${item.height}` : '等待窗口';
-    const scheduling = item.scheduling;
-    const schedulingBadge = scheduling
-      ? `<span class="instance-scheduling" title="${escapeHtml(scheduling.error || '')}">${escapeHtml(
-          scheduling.ok === false ? '调度失败' : processPolicySummary(scheduling)
-        )}</span>`
-      : '';
-    return `<article class="instance-card">
-      <div class="instance-head"><i></i><b>${escapeHtml(name)}</b><span>运行中</span>${schedulingBadge}<code>PID ${item.pid}</code></div>
-      <div class="instance-metrics">
-        <div class="instance-metric"><small>窗口</small><strong>${resolution} · ${escapeHtml(fpsPresentation(profile).detail)}</strong></div>
-        <div class="instance-metric"><small>CPU</small><strong>${cpu.toFixed(0)}%</strong><div class="usage"><i style="width:${Math.max(2,cpu)}%"></i></div></div>
-        <div class="instance-metric"><small>内存</small><strong>${memoryGb.toFixed(1)} GB</strong><div class="usage"><i style="width:${memoryRatio}%"></i></div></div>
-        <div class="instance-metric"><small>运行时长</small><strong>${formatDuration(item.runningSeconds)}</strong></div>
-      </div>
-    </article>`;
-  }).join('');
+function instanceMetrics(item) {
+  const cpu = Math.max(0, Math.min(100, Number(item.cpuPercent) || 0));
+  const memory = Math.max(0, Number(item.workingSetBytes) || 0) / 1073741824;
+  const resolution = item.width && item.height ? `${Number(item.width)} × ${Number(item.height)}` : '等待窗口';
+  return `<div class="instance-metrics">
+    <div class="instance-metric"><small>窗口</small><strong>${escapeHtml(resolution)}</strong></div>
+    <div class="instance-metric"><small>CPU</small><strong>${cpu.toFixed(0)}%</strong></div>
+    <div class="instance-metric"><small>内存</small><strong>${memory.toFixed(1)} GB</strong></div>
+    <div class="instance-metric"><small>运行时长</small><strong>${formatDuration(item.runningSeconds)}</strong></div>
+  </div>`;
+}
+
+function renderAllInstances() {
+  const focusPid = document.activeElement?.dataset?.primaryPid;
+  $('#instancesDialogCount').textContent = `共 ${latestInstances.length} 个实例`;
+  $('#allInstancesList').innerHTML = latestInstances.length ? latestInstances.map(item => {
+    const pid = Number(item.pid) || 0;
+    return `<article class="all-instance${item.isPrimary ? ' primary' : ''}">
+      <div class="all-instance-identity">
+        <span class="instance-avatar" aria-hidden="true"><svg viewBox="0 0 40 40"><circle cx="20" cy="14" r="6"/><path d="M8 37c0-8 4-13 12-13s12 5 12 13z"/></svg></span>
+        <div class="all-instance-name"><div><b title="${escapeHtml(instanceName(item))}">${escapeHtml(instanceName(item))}</b>${item.isPrimary ? '<span class="primary-label">主号</span>' : ''}</div><small>PID ${pid}</small></div>
+      </div>${instanceMetrics(item)}
+      <div class="instance-action-slot">${item.isPrimary ? '' : `<button class="button secondary standard-button" data-primary-pid="${pid}" type="button">设为主号</button>`}</div></article>`;
+  }).join('') : '<p class="notice-empty">当前没有运行中的游戏实例。</p>';
+  $$('[data-primary-pid]', $('#allInstancesList')).forEach(button => button.addEventListener('click', async () => {
+    button.disabled = true;
+    try {
+      const result = await window.launcher.setPrimaryInstance(Number(button.dataset.primaryPid));
+      if (result.ok) { renderInstances(result.data); setActivity('主号已更新'); }
+      else setActivity('无法设置主号', result.error, 'error');
+    } catch (error) { setActivity('无法设置主号', error?.message || String(error), 'error'); }
+    finally { if (button.isConnected) button.disabled = false; }
+  }));
+  if (focusPid) $(`[data-primary-pid="${Number(focusPid)}"]`, $('#allInstancesList'))?.focus();
+}
+
+function openInstancesDialog() {
+  instanceDialogPreviousFocus = document.activeElement;
+  renderAllInstances();
+  $('#instancesModal').hidden = false;
+  $('#dismissInstances').focus();
+}
+
+function closeInstancesDialog() {
+  $('#instancesModal').hidden = true;
+  instanceDialogPreviousFocus?.focus();
+  instanceDialogPreviousFocus = null;
+}
+
+function renderInstances(payload) {
+  latestInstances = Array.isArray(payload?.instances) ? payload.instances : [];
+  $('#runningCount').textContent = latestInstances.length;
+  $('#viewAllInstances').hidden = latestInstances.length === 0;
+  const list = $('#instanceList');
+  const primary = latestInstances.find(item => item.isPrimary);
+  const visible = primary || (latestInstances.length === 1 ? latestInstances[0] : null);
+  if (!latestInstances.length) {
+    list.innerHTML = `<div class="empty-state">${icon('monitor')}<b>启动游戏后将自动显示</b><span>检测到的实例会显示在这里</span></div>`;
+  } else if (!visible) {
+    list.innerHTML = '<div class="empty-state"><b>尚未指定主号</b><span>选择“查看更多”，从当前实例中指定主号。</span></div>';
+  } else {
+    const scheduling = visible.scheduling;
+    const policy = scheduling ? `<span class="instance-scheduling">${escapeHtml(scheduling.ok === false ? '调度失败' : processPolicySummary(scheduling))}</span>` : '';
+    list.innerHTML = `<article class="instance-card"><div class="instance-head"><i></i><b>${escapeHtml(instanceName(visible))}</b><span>${primary ? '主号' : '当前实例'}</span>${policy}<code>PID ${Number(visible.pid) || 0}</code></div>${instanceMetrics(visible)}</article>`;
+  }
+  if (!$('#instancesModal').hidden) renderAllInstances();
 }
 
 async function refreshInstances(silent = true) {
@@ -1041,7 +1160,7 @@ async function updateBackgroundOption(key, value, label) {
   }
 }
 
-async function applyPreset(preset, launch, button) {
+async function applyPreset(preset, launch, button, role = '') {
   if (busy) return false;
   if (
     launch &&
@@ -1060,10 +1179,11 @@ async function applyPreset(preset, launch, button) {
       : `正在应用 ${preset}…`
   );
   try {
-    const result = await window.launcher.applyPreset(preset, launch, performanceMode);
+    const result = await window.launcher.applyPreset(preset, launch, performanceMode, role);
     if (result.ok) {
+      const fallback = preset === '超极致画质' && String(result.text || '').includes('帧率已回退至 120 FPS');
       setActivity(
-        launch
+        fallback ? `超极致画质已应用${launch ? '并启动' : ''}，帧率回退至 120 FPS` : launch
           ? `${preset} 已应用，游戏正以${performanceMode ? '性能' : '标准'}模式启动`
           : `${preset} 已应用`,
         result.text
@@ -1166,7 +1286,8 @@ async function runMultiLaunch() {
     const result = await window.launcher.applyPreset(
       sequence[index],
       true,
-      isPerformanceModeActive()
+      isPerformanceModeActive(),
+      index === 0 ? 'main' : ''
     );
     if (!result.ok) {
       setBusy(false);
@@ -1379,8 +1500,10 @@ async function loadFpsStatus(silent = false) {
 function syncNativeFpsActionAvailability() {
   const state = nativeFpsStatus?.state;
   const stopped = nativeFpsStatus && !nativeFpsStatus.gameRunning && !nativeFpsStatus.updatePending;
+  const canFollow = state === 'native' && nativeFpsStatus?.followAvailable === true;
+  $('#applyNativeFps').textContent = canFollow ? '开启更新后自动适配' : '启用 / 重新适配';
   $('#applyNativeFps').disabled = busy || nativeFpsStatusLoading || !stopped ||
-    !['official', 'prototype'].includes(state) || nativeFpsStatus?.applyAvailable === false;
+    (!canFollow && !['official', 'prototype'].includes(state)) || nativeFpsStatus?.applyAvailable === false;
   $('#restoreNativeFps').disabled = busy || nativeFpsStatusLoading || !stopped ||
     !['native', 'prototype', 'partial'].includes(state) || nativeFpsStatus?.restoreAvailable === false;
   $('#repairNativeFpsStartup').disabled = busy || nativeFpsStatusLoading ||
@@ -1544,10 +1667,13 @@ async function cleanFpsTransactionBackups(button) {
 let noticeShowing = false;
 let noticeRefreshRequested = false;
 document.addEventListener('keydown', event => {
-  const modal = [$('#noticeModal'), $('#fpsConsentModal')].find(element => !element.hidden);
+  const modal = [$('#noticeModal'), $('#fpsConsentModal'), $('#updateDeclinedModal'), $('#updatePromptModal'), $('#archiveNoticeModal'), $('#instancesModal')].find(element => !element.hidden);
   if (!modal) return;
   if (event.key === 'Escape') {
-    event.preventDefault(); modal.querySelector(modal.id === 'fpsConsentModal' ? '#fpsConsentDecline' : '#noticeLater').click();
+    const close = { fpsConsentModal: '#fpsConsentDecline', noticeModal: '#noticeLater',
+      updatePromptModal: '#postponeUpdate', updateDeclinedModal: '#returnToUpdate',
+      archiveNoticeModal: '#closeArchiveNotice', instancesModal: '#closeInstances' }[modal.id];
+    event.preventDefault(); modal.querySelector(close).click();
   }
   if (event.key === 'Tab') {
     const controls = [...modal.querySelectorAll('button:not(:disabled), input')].filter(element => element.getClientRects().length);
@@ -1556,14 +1682,16 @@ document.addEventListener('keydown', event => {
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
   }
 });
-async function presentNotices(history = false, requireConsent = false) {
+async function presentNotices(history = false, requireConsent = false, selectedKey = '') {
   if (noticeShowing) { if (!history && !requireConsent) noticeRefreshRequested = true; return false; }
   noticeShowing = true;
   try {
     const response = await window.launcher.getNotices(history, requireConsent);
     if (!response.ok) return false;
     if (history && !response.messages.length) { setActivity('暂无有效公告', '已过期公告不会展示'); return true; }
-    for (const item of response.messages) {
+    const messages = selectedKey ? response.messages.filter(item => `${item.id}:${item.version}:${item.digest}` === selectedKey) : response.messages;
+    if (selectedKey && !messages.length) { setActivity('公告已更新，请重新查看'); return false; }
+    for (const item of messages) {
       if (requireConsent && item.type !== 'disclaimer') continue;
       const accepted = await new Promise(resolve => {
         const modal = $('#noticeModal'); const check = $('#noticeCheck'); const confirm = $('#noticeConfirm');
@@ -1590,12 +1718,56 @@ async function presentNotices(history = false, requireConsent = false) {
   } finally {
     noticeShowing = false;
     if (noticeRefreshRequested) { noticeRefreshRequested = false; queueMicrotask(() => presentNotices().catch(() => {})); }
+    else maybeShowInstalledUpdate(updateState);
   }
 }
+function noticeKey(item) { return `${item.id}:${item.version}:${item.digest}`; }
+
+function noticeRow(item, archived = false) {
+  const date = item.startsAt ? new Date(item.startsAt).toLocaleDateString('zh-CN') :
+    item.expiresAt ? `有效至 ${new Date(item.expiresAt).toLocaleDateString('zh-CN')}` : '';
+  const marker = archived && !item.active ? ' · 已结束' : '';
+  return `<button class="notice-row" type="button" data-notice-key="${escapeHtml(noticeKey(item))}" data-archived="${archived ? '1' : '0'}">
+    <span class="notice-row-icon">${icon(item.type === 'notice' ? 'bell' : 'shield')}</span>
+    <span class="notice-row-copy"><b>${escapeHtml(item.title)}${marker}</b><small>${escapeHtml(item.body)}</small></span>
+    <time>${escapeHtml(date)}</time></button>`;
+}
+
+function openArchivedNotice(item) {
+  const modal = $('#archiveNoticeModal');
+  const previous = document.activeElement;
+  $('#archiveNoticeTitle').textContent = item.title;
+  $('#archiveNoticeBody').textContent = item.body;
+  modal.hidden = false;
+  $('#closeArchiveNotice').focus();
+  $('#closeArchiveNotice').onclick = () => { modal.hidden = true; previous?.focus(); };
+}
+
+async function refreshNoticeLists() {
+  const current = await window.launcher.getNotices(true);
+  const history = window.launcher.getNoticeArchive ? await window.launcher.getNoticeArchive() : { ok: true, messages: current.messages || [] };
+  const active = current.ok && Array.isArray(current.messages) ? current.messages : [];
+  latestNoticeArchive = history.ok && Array.isArray(history.messages) ? history.messages : [];
+  $('#homeNoticeList').innerHTML = active.length ? active.map(item => noticeRow(item)).join('') :
+    '<p class="notice-empty">暂无有效公告。离线时会显示上次验证通过的内容。</p>';
+  $('#noticeArchiveList').innerHTML = latestNoticeArchive.length ? latestNoticeArchive.map(item => noticeRow(item, true)).join('') :
+    '<p class="notice-empty">暂无公告记录。收到并验证公告后会保存在本机。</p>';
+  $$('[data-notice-key]', $('#homeNoticeList')).forEach(button => button.addEventListener('click', () => presentNotices(true, false, button.dataset.noticeKey)));
+  $$('[data-notice-key]', $('#noticeArchiveList')).forEach(button => button.addEventListener('click', () => {
+    const item = latestNoticeArchive.find(entry => noticeKey(entry) === button.dataset.noticeKey);
+    if (!item) return;
+    if (item.active) presentNotices(true, false, noticeKey(item));
+    else openArchivedNotice(item);
+  }));
+}
+
 $('#noticeHistory').addEventListener('click', () => presentNotices(true));
 window.addEventListener('focus', () => presentNotices().catch(() => {}));
-const unsubscribeNotices = window.launcher.onNoticesUpdated(() => presentNotices().catch(() => {}));
-queueMicrotask(() => presentNotices().catch(() => {}));
+const unsubscribeNotices = window.launcher.onNoticesUpdated(() => {
+  refreshNoticeLists().catch(() => {});
+  presentNotices().catch(() => {});
+});
+queueMicrotask(() => { refreshNoticeLists().catch(() => {}); presentNotices().catch(() => {}); });
 
 let fpsConsentRequest = null;
 async function ensureFpsConsent() {
@@ -1634,7 +1806,9 @@ function switchView(view) {
   setPackageMenuOpen(false);
   currentView = view;
   $$('.nav-item').forEach(item => item.classList.toggle('active', item.dataset.view === view));
-  $('#launchView').classList.toggle('active', view === 'launch' || view === 'multi');
+  $('#launchView').classList.toggle('active', view === 'launch');
+  $('#multiView').classList.toggle('active', view === 'multi');
+  $('#messagesView').classList.toggle('active', view === 'messages');
   $('#historyView').classList.toggle('active', view === 'history');
   $('#fpsView').classList.toggle('active', view === 'fps');
   $('#legacyFpsView').classList.toggle('active', view === 'legacyFps');
@@ -1649,17 +1823,18 @@ function switchView(view) {
     multi: ['多开', '为主号与挂机账号分别选择画质和调度策略。'],
     fps: ['帧率解锁', '保留原有低帧与中帧配置，独立选择高帧目标。'],
     legacyFps: ['接管解锁模式', '开发者兼容模式：修改原有 120 FPS 档的实际目标。'],
-    tools: ['工具', '配置备份、运行日志与程序更新。']
+    tools: ['工具', '配置备份、运行日志与恢复工具。'],
+    messages: ['消息与更新', '查看公告、版本状态与更新内容。']
   };
   const [title, description] = viewCopy[view] || viewCopy.launch;
   $('#heroTitle').textContent = title;
   $('#heroDescription').textContent = description;
-  $('#chooseRootButton').hidden = fpsMode;
+  const location = $('#chooseRootButton');
+  (view === 'launch' ? $('#homeGamePathSlot') : $('#heroPathSlot')).append(location);
+  location.hidden = fpsMode || view === 'messages';
   $('#fpsTakeoverPill').hidden = view !== 'legacyFps';
   $('.main').scrollTo({ top: 0, behavior: 'instant' });
-  if (view === 'multi') {
-    setTimeout(() => $('#plansCard').scrollIntoView({ behavior: 'smooth', block: 'center' }), 20);
-  }
+  if (view === 'messages') refreshNoticeLists().catch(() => {});
   if (view === 'history') loadHistory(currentHistoryRange, true);
   if (view === 'fps') loadNativeFpsStatus(true);
   if (view === 'legacyFps') { loadFpsStatus(true); ensureFpsConsent().catch(error => setActivity('免责声明加载失败', error.message, 'error')); }
@@ -1667,6 +1842,11 @@ function switchView(view) {
 }
 
 async function initialize() {
+  unsubscribeBackupMigration = window.launcher.onBackupMigration?.(state => {
+    if (state.state === 'migrating' && state.files) setActivity('正在迁移游戏备份', `正在校验 ${state.files} 个备份文件，请稍候。`);
+    else if (state.state === 'error') setActivity('游戏备份迁移未完成', state.error, 'error');
+    else if (state.state === 'complete' && state.files) setActivity('游戏备份迁移完成', '原备份已保留。');
+  });
   updatePreset('2K 120');
   renderPlanRows();
   const result = await window.launcher.init();
@@ -1779,6 +1959,10 @@ $('#historyEnabled').addEventListener('change', event =>
 $('#updateFrequency').addEventListener('change', event =>
   setUpdateFrequency(event.currentTarget.value));
 $('#checkForUpdates').addEventListener('click', checkForUpdatesNow);
+$('#postponeUpdate').addEventListener('click', showUpdateDeclinedWarning);
+$('#returnToUpdate').addEventListener('click', returnToUpdatePrompt);
+$('#acknowledgePostpone').addEventListener('click', acknowledgePostponedUpdate);
+$('#confirmUpdate').addEventListener('click', acceptInstalledUpdate);
 
 $('#chooseRootButton').addEventListener('click', () => setPackageMenuOpen(!packageMenuOpen));
 $('#packageMenuBackdrop').addEventListener('click', () => setPackageMenuOpen(false));
@@ -1792,10 +1976,15 @@ document.addEventListener('keydown', event => {
 });
 
 $('#applyButton').addEventListener('click', event => applyPreset($('#presetSelect').value, false, event.currentTarget));
-$('#applyLaunchButton').addEventListener('click', event => applyPreset($('#presetSelect').value, true, event.currentTarget));
+$('#applyLaunchButton').addEventListener('click', event => applyPreset($('#presetSelect').value, true, event.currentTarget, latestInstances.length ? '' : 'main'));
 $('#performanceMode').addEventListener('change', event => updatePerformanceMode(event.currentTarget.checked));
 $('#multiLaunchButton').addEventListener('click', runMultiLaunch);
 $('#refreshInstances').addEventListener('click', () => refreshInstances(false));
+$('#viewAllInstances').addEventListener('click', openInstancesDialog);
+$('#dismissInstances').addEventListener('click', closeInstancesDialog);
+$('#closeInstances').addEventListener('click', closeInstancesDialog);
+$('#instancesModal').addEventListener('click', event => { if (event.target.id === 'instancesModal') closeInstancesDialog(); });
+$('#openMessages').addEventListener('click', () => switchView('messages'));
 $$('.range-tabs button').forEach(button => button.addEventListener('click', () => {
   currentHistoryRange = button.dataset.range;
   $$('.range-tabs button').forEach(item => item.classList.toggle('active', item === button));
@@ -1944,7 +2133,11 @@ window.addEventListener('beforeunload', () => {
   unsubscribeInstances?.();
   unsubscribeBackground?.();
   unsubscribeUpdate?.();
+  unsubscribeBackupMigration?.();
   unsubscribeNotices?.();
 });
 
+$('#multiPlanContainer').append($('#plansCard'));
+$('#updatesPanelSlot').append($('#updatePanel'));
+$('#homeGamePathSlot').append($('#chooseRootButton'));
 initialize();

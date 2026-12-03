@@ -379,11 +379,17 @@ internal static class LifeAfterPresetLauncher
     private static string gameExe;
     private static string performanceGameExe;
 
-    private static readonly string SavedPathFile = Path.Combine(
-        AppDomain.CurrentDomain.BaseDirectory,
-        "LifeAfterLauncher.path");
+    private static readonly string SavedPathFile = ResolveSavedPathFile();
     private const string AppVersion = "v1.9.1";
     private const string ProjectUrl = "https://github.com/chincika/lifeafter-graphics-launcher";
+    private const string SuperExtremePreset = "超极致画质";
+
+    private static string ResolveSavedPathFile()
+    {
+        string configured = Environment.GetEnvironmentVariable("LIFEAFTER_SAVED_ROOT_FILE");
+        return String.IsNullOrWhiteSpace(configured)
+            ? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "LifeAfterLauncher.path") : configured;
+    }
 
     private const string Pc540p =
 @"{""resolution"": [960, 540], ""ignore_hint"": true, ""half_infected_keymap"": {""HANDBRAKE"": [0, 0], ""DRONE_CAST_SKILL"": [88, 0], ""SPORE_SKILL"": [74, 0], ""TOGGLE_WEAPONS"": [90, 0], ""DRONE_CONTROL_SKILL_1"": [0, 0], ""AIR_UP"": [0, 0], ""WHISTLE"": [0, 0], ""WEAPON_SKILL"": [81, 0], ""OPEN_FASHION"": [81, 1], ""ARTIFACT_STUNT"": [72, 0], ""CHANGE_POS"": [0, 0], ""AIR_DOWN"": [0, 0], ""SPORE_USE"": [16, 0], ""FAST_COLD_WEAPON"": [71, 0], ""TOGGLE_MEDICINE"": [66, 0], ""MOVE_RUN"": [87, 1], ""SWITCH_WEAPON"": [69, 0], ""PLAYER_SKILL7"": [-1, 0], ""AUTO_MOVE"": [0, 0], ""NITROGEN"": [0, 0], ""SWITCH_THROWABLE"": [188, 0]}, ""hide_tag"": false, ""pc_tutorial_showed"": true, ""full_screen"": false, ""hint_occurred"": 4, ""hint_close_PanelBulletBox"": true, ""dpi_resize_policy"": 0}";
@@ -399,6 +405,26 @@ internal static class LifeAfterPresetLauncher
     {
         AppDomain.CurrentDomain.AssemblyResolve += ResolveEmbeddedDependency;
         try { Console.OutputEncoding = new UTF8Encoding(false); } catch { }
+        if (args.Length == 1 && args[0].Equals("--component-self-test", StringComparison.OrdinalIgnoreCase))
+        {
+            Console.WriteLine("LIFEAFTER_COMPONENT_API=1");
+            return;
+        }
+        if (args.Length == 2 && args[0].Equals("--fps-install-id", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                if (String.IsNullOrWhiteSpace(args[1]) || !Path.IsPathRooted(args[1]))
+                    throw new InvalidOperationException("游戏目录无效。");
+                Console.WriteLine(FpsInstallIdForRoot(args[1]));
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine(ex.GetType().Name + "：" + ex.Message);
+                Environment.ExitCode = 1;
+            }
+            return;
+        }
         SetGameRoot(FindGameRoot());
 
         if (args.Length >= 1 && args[0].Equals("--cpu-topology-json", StringComparison.OrdinalIgnoreCase))
@@ -439,12 +465,14 @@ internal static class LifeAfterPresetLauncher
         {
             bool launch = false;
             bool performanceMode = false;
+            bool autoNativeFps = false;
             for (int i = 2; i < args.Length; i++)
             {
                 if (args[i].Equals("--launch", StringComparison.OrdinalIgnoreCase)) launch = true;
                 if (args[i].Equals("--performance", StringComparison.OrdinalIgnoreCase)) performanceMode = true;
+                if (args[i].Equals("--auto-native-fps", StringComparison.OrdinalIgnoreCase)) autoNativeFps = true;
             }
-            try { Console.WriteLine(ApplyPreset(args[1], launch, performanceMode)); }
+            try { Console.WriteLine(ApplyPreset(args[1], launch, performanceMode, autoNativeFps)); }
             catch (Exception ex)
             {
                 Console.Error.WriteLine(ex.GetType().Name + "：" + ex.Message);
@@ -514,6 +542,7 @@ internal static class LifeAfterPresetLauncher
 
         if (args.Length >= 1 && (args[0].Equals("--native-fps-status", StringComparison.OrdinalIgnoreCase) ||
             args[0].Equals("--native-fps-apply", StringComparison.OrdinalIgnoreCase) ||
+            args[0].Equals("--native-fps-enable-follow", StringComparison.OrdinalIgnoreCase) ||
             args[0].Equals("--native-fps-restore", StringComparison.OrdinalIgnoreCase) ||
             args[0].Equals("--native-fps-repair-startup", StringComparison.OrdinalIgnoreCase)))
         {
@@ -523,10 +552,11 @@ internal static class LifeAfterPresetLauncher
                 if (String.IsNullOrWhiteSpace(root)) throw new InvalidOperationException("请先选择游戏目录。");
                 NativeFpsTool tool = new NativeFpsTool();
                 Dictionary<string, object> result;
-                if (args[0].Equals("--native-fps-apply", StringComparison.OrdinalIgnoreCase))
+                bool followUpdates = args[0].Equals("--native-fps-enable-follow", StringComparison.OrdinalIgnoreCase);
+                if (followUpdates || args[0].Equals("--native-fps-apply", StringComparison.OrdinalIgnoreCase))
                 {
                     if (!HasFpsConsent()) throw new InvalidOperationException("请先阅读并同意帧率解锁免责声明；恢复官方帧率不受限制。");
-                    result = tool.Apply(root, true);
+                    result = tool.Apply(root, true, followUpdates);
                 }
                 else if (args[0].Equals("--native-fps-restore", StringComparison.OrdinalIgnoreCase)) result = tool.Restore(root);
                 else if (args[0].Equals("--native-fps-repair-startup", StringComparison.OrdinalIgnoreCase)) result = tool.RepairStartupConfig(root);
@@ -851,6 +881,8 @@ internal static class LifeAfterPresetLauncher
     {
         switch (preset)
         {
+            case SuperExtremePreset:
+                return new PresetData(ReplaceResolution(Pc540p, 2560, 1440), ReadSuperExtremeQuality());
             case "2K 120":
                 return new PresetData(ReplaceResolution(Pc540p, 2560, 1440), Quality2K120);
             case "1080p 120":
@@ -878,14 +910,28 @@ internal static class LifeAfterPresetLauncher
         return ApplyPreset(preset, launch, false);
     }
 
-    private static string ApplyPreset(string preset, bool launch, bool performanceMode)
+    private static string ApplyPreset(string preset, bool launch, bool performanceMode, bool autoNativeFps = false)
     {
         if (!IsValidGameRoot(gameRoot))
         {
             throw new InvalidOperationException("\u8bf7\u5148\u9009\u62e9\u6b63\u786e\u7684\u6e38\u620f\u76ee\u5f55\u3002");
         }
 
-        PresetData data = MergePresetWithCurrentConfig(BuildPreset(preset));
+        bool isSuperExtreme = preset == SuperExtremePreset;
+        PresetData target = BuildPreset(preset);
+        string fpsUpdateMessage = null;
+        if (launch && autoNativeFps && HasFpsConsent())
+        {
+            try
+            {
+                Dictionary<string, object> refreshed = new NativeFpsTool().RefreshOnLaunch(gameRoot);
+                if (refreshed != null) fpsUpdateMessage = Convert.ToString(refreshed["message"], CultureInfo.InvariantCulture);
+            }
+            catch (InvalidDataException ex) { fpsUpdateMessage = "帧率自动适配暂停：" + ex.Message; }
+            catch (IOException ex) { fpsUpdateMessage = "帧率自动适配暂停：" + ex.Message; }
+            catch (InvalidOperationException ex) { fpsUpdateMessage = "帧率自动适配暂停：" + ex.Message; }
+        }
+        PresetData data = isSuperExtreme ? null : MergePresetWithCurrentConfig(target);
         // A high-FPS choice made in the game's own settings should survive a
         // subsequent launcher start with a 120-FPS graphics preset. Explicit
         // 25/60 presets still select their requested native frame rate.
@@ -893,7 +939,8 @@ internal static class LifeAfterPresetLauncher
         bool is120 = preset.EndsWith(" 120", StringComparison.OrdinalIgnoreCase);
         string currentFrame = ReadJsonNumber(File.ReadAllText(qualityConfigPath, Encoding.UTF8), "frame");
         bool extraFrame = currentFrame == "7" || currentFrame == "8" || currentFrame == "9" || currentFrame == "10";
-        if (launch || (is120 && extraFrame))
+        int superExtremeFrame = 4;
+        if (launch || (is120 && extraFrame) || isSuperExtreme)
         {
             NativeFpsTool nativeTool = new NativeFpsTool();
             Dictionary<string, object> nativeStatus = null;
@@ -920,6 +967,9 @@ internal static class LifeAfterPresetLauncher
                 string nativeState = Convert.ToString(nativeStatus["state"], CultureInfo.InvariantCulture);
                 if (nativeState == "partial")
                     throw new InvalidDataException("检测到帧率包体操作未完成，请先使用同版本备份恢复后再启动游戏。");
+                if (isSuperExtreme && nativeState == "native" &&
+                    (!nativeStatus.ContainsKey("updatePending") || !Convert.ToBoolean(nativeStatus["updatePending"], CultureInfo.InvariantCulture)))
+                    superExtremeFrame = 10;
                 if (is120 && extraFrame && (nativeState == "native" || (nativeState == "prototype" && currentFrame == "7")))
                 {
                     retainedNativeFrame = currentFrame;
@@ -927,11 +977,22 @@ internal static class LifeAfterPresetLauncher
                 }
             }
         }
-        string pcBackup = BackupConfig(pcConfigPath);
-        string qualityBackup = BackupConfig(qualityConfigPath);
-
-        WriteTextNoBom(pcConfigPath, data.Pc);
-        WriteTextNoBom(qualityConfigPath, data.Quality);
+        string pcBackup;
+        string qualityBackup;
+        string optBackup = null;
+        if (isSuperExtreme)
+        {
+            ApplySuperExtremeConfig(target, superExtremeFrame, out pcBackup, out qualityBackup, out optBackup);
+        }
+        else
+        {
+            string backupStamp = NewProfileBackupStamp();
+            pcBackup = BackupConfig(pcConfigPath, backupStamp);
+            qualityBackup = BackupConfig(qualityConfigPath, backupStamp);
+            WriteTextNoBom(pcConfigPath, data.Pc);
+            WriteTextNoBom(qualityConfigPath, data.Quality);
+        }
+        PruneOlderProfileBackups(pcBackup, qualityBackup, optBackup);
 
         string message = "\u5df2\u5e94\u7528\u9884\u8bbe\uff1a" + preset + Environment.NewLine +
                          "\u6e38\u620f\u76ee\u5f55\uff1a" + gameRoot + Environment.NewLine +
@@ -939,8 +1000,12 @@ internal static class LifeAfterPresetLauncher
                          "\u5907\u4efd\u6587\u4ef6\uff1a" + Environment.NewLine +
                          pcBackup + Environment.NewLine +
                          qualityBackup + Environment.NewLine +
-                         "仅修改分辨率与帧率，其他画质、特效和按键配置已保留。";
+                         (isSuperExtreme
+                             ? optBackup + Environment.NewLine + "已恢复保存的画质、特效和荧光参数；按键及未收录的配置已保留。" + Environment.NewLine +
+                               (superExtremeFrame == 10 ? "帧率配置：360 FPS。" : "未检测到可用的游戏内四档，帧率已回退至 120 FPS。")
+                             : "仅修改分辨率与帧率，其他画质、特效和按键配置已保留。");
         if (retainedNativeFrame != null) message += Environment.NewLine + "已保留游戏内选择的高帧档位。";
+        if (fpsUpdateMessage != null) message += Environment.NewLine + fpsUpdateMessage;
 
         if (launch)
         {
@@ -1017,6 +1082,7 @@ internal static class LifeAfterPresetLauncher
     {
         switch (preset)
         {
+            case SuperExtremePreset:
             case "2K 120":
                 return new Size(2560, 1440);
             case "1080p 120":
@@ -1052,6 +1118,8 @@ internal static class LifeAfterPresetLauncher
 
     private static string GetLauncherDataDir()
     {
+        string configured = Environment.GetEnvironmentVariable("LIFEAFTER_LAUNCHER_DATA_DIR");
+        if (!String.IsNullOrWhiteSpace(configured)) return configured;
         if (IsValidGameRoot(gameRoot))
         {
             return Path.Combine(configDir, "launcher_data");
@@ -1065,10 +1133,19 @@ internal static class LifeAfterPresetLauncher
         return Path.Combine(GetLauncherDataDir(), "LifeAfterLauncher.log");
     }
 
+    private static string ProfileBackupDirectory()
+    {
+        string configured = Environment.GetEnvironmentVariable("LIFEAFTER_PROFILE_BACKUP_DIR");
+        return String.IsNullOrWhiteSpace(configured)
+            ? Path.Combine(configDir, "profile_backups") : Path.GetFullPath(configured.Trim());
+    }
+
     private static string GetPresetDescription(string preset)
     {
         switch (preset)
         {
+            case SuperExtremePreset:
+                return "2560x1440 / 保存的完整画质 / 360 帧需游戏内四档，未启用时为 120 帧";
             case "2K 120":
                 return "2560x1440 / frame=4 / \u9ad8\u753b\u8d28\uff0c\u9002\u5408\u4e3b\u7a97\u53e3";
             case "1080p 120":
@@ -1156,6 +1233,7 @@ internal static class LifeAfterPresetLauncher
         }
 
         WriteTextNoBom(optConfigPath, updated);
+        PruneOlderProfileBackups(backup);
         WriteLog("SetTiaoziScale scale=" + value + " path=" + optConfigPath);
         return "\u5df2\u8bbe\u7f6e\u8df3\u5b57\u7f29\u653e\u6bd4\u4f8b\uff1a" + value + Environment.NewLine +
                "\u914d\u7f6e\u6587\u4ef6\uff1a" + optConfigPath + Environment.NewLine +
@@ -1370,7 +1448,7 @@ internal static class LifeAfterPresetLauncher
             string presetName = DetectCurrentPreset(resolution, quality);
             return presetName +
                    " / " + resolution +
-                   " / frame=" + ReadJsonNumber(quality, "frame") +
+                   " / frame=" + ReadTopLevelJsonNumber(quality, "frame") +
                    " / render=" + ReadJsonNumber(quality, "render") +
                    " / light=" + ReadJsonNumber(quality, "light") +
                    " / shadow=" + ReadJsonNumber(quality, "shadow") +
@@ -1384,7 +1462,10 @@ internal static class LifeAfterPresetLauncher
 
     private static string DetectCurrentPreset(string resolution, string quality)
     {
-        string frame = ReadJsonNumber(quality, "frame");
+        string frame = ReadTopLevelJsonNumber(quality, "frame");
+
+        if (resolution == "2560x1440" && (frame == "10" || frame == "4") && MatchesSuperExtremeQuality(quality) && MatchesSuperExtremeOpt())
+            return "当前档位：" + SuperExtremePreset;
 
         if (resolution == "2560x1440" && frame == "4") return "\u5f53\u524d\u6863\u4f4d\uff1a2K 120";
         if (resolution == "1920x1080" && frame == "4") return "\u5f53\u524d\u6863\u4f4d\uff1a1080p 120";
@@ -1412,7 +1493,7 @@ internal static class LifeAfterPresetLauncher
             throw new InvalidOperationException("\u8bf7\u5148\u9009\u62e9\u6b63\u786e\u7684\u6e38\u620f\u76ee\u5f55\u3002");
         }
 
-        string backupDir = Path.Combine(configDir, "profile_backups");
+        string backupDir = ProfileBackupDirectory();
         if (!Directory.Exists(backupDir))
         {
             throw new InvalidOperationException("\u6ca1\u6709\u627e\u5230\u5907\u4efd\u76ee\u5f55\u3002");
@@ -1441,10 +1522,12 @@ internal static class LifeAfterPresetLauncher
         }
 
         PresetData data = MergePresetWithCurrentConfig(BuildPreset("2K 120"));
-        BackupConfig(pcConfigPath);
-        BackupConfig(qualityConfigPath);
+        string backupStamp = NewProfileBackupStamp();
+        string pcBackup = BackupConfig(pcConfigPath, backupStamp);
+        string qualityBackup = BackupConfig(qualityConfigPath, backupStamp);
         WriteTextNoBom(pcConfigPath, data.Pc);
         WriteTextNoBom(qualityConfigPath, data.Quality);
+        PruneOlderProfileBackups(pcBackup, qualityBackup);
         EnsureFactoryDefaultBackup();
         return "\u5df2\u6062\u590d\u9ed8\u8ba4\u6863\u4f4d\uff1a2K 120\uff08\u4ec5\u5206\u8fa8\u7387\u4e0e\u5e27\u7387\uff09" + Environment.NewLine +
                "\u5f53\u524d\u914d\u7f6e\uff1a" + ReadCurrentConfigSummary();
@@ -1457,7 +1540,7 @@ internal static class LifeAfterPresetLauncher
             throw new InvalidOperationException("\u8bf7\u5148\u9009\u62e9\u6b63\u786e\u7684\u6e38\u620f\u76ee\u5f55\u3002");
         }
 
-        string backupDir = Path.Combine(configDir, "profile_backups");
+        string backupDir = ProfileBackupDirectory();
         Directory.CreateDirectory(backupDir);
         PresetData data = BuildPreset("2K 120");
         string pcFactory = Path.Combine(backupDir, "factory_2k120_pcconfig.bak");
@@ -1476,7 +1559,7 @@ internal static class LifeAfterPresetLauncher
             throw new InvalidOperationException("\u8bf7\u5148\u9009\u62e9\u6b63\u786e\u7684\u6e38\u620f\u76ee\u5f55\u3002");
         }
 
-        string backupDir = Path.Combine(configDir, "profile_backups");
+        string backupDir = ProfileBackupDirectory();
         if (!Directory.Exists(backupDir))
         {
             EnsureFactoryDefaultBackup();
@@ -1584,19 +1667,32 @@ internal static class LifeAfterPresetLauncher
         });
     }
 
-    private static string BackupConfig(string path)
+    private static string NewProfileBackupStamp()
+    {
+        return DateTime.Now.ToString("yyyyMMdd-HHmmss-fffffff", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N");
+    }
+
+    private static void PruneOlderProfileBackups(params string[] retained)
+    {
+        try { BackupRetention.AfterProfileWrite(ProfileBackupDirectory(), retained); }
+        catch (Exception ex) { WriteLog("Profile backup retention: " + ex.Message); }
+    }
+
+    private static string BackupConfig(string path, string backupStamp = null)
     {
         if (!File.Exists(path))
         {
             throw new FileNotFoundException("\u627e\u4e0d\u5230\u914d\u7f6e\u6587\u4ef6", path);
         }
 
-        string backupDir = Path.Combine(configDir, "profile_backups");
+        string backupDir = ProfileBackupDirectory();
         Directory.CreateDirectory(backupDir);
         string backupPath = Path.Combine(
             backupDir,
-            Path.GetFileName(path) + "." + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".bak");
-        File.Copy(path, backupPath, true);
+            Path.GetFileName(path) + "." + (backupStamp ?? NewProfileBackupStamp()) + ".bak");
+        File.Copy(path, backupPath, false);
+        if (FpsSha256File(backupPath) != FpsSha256File(path))
+            throw new IOException("画质备份校验失败，未写入游戏配置。");
         return backupPath;
     }
 
@@ -1619,6 +1715,380 @@ internal static class LifeAfterPresetLauncher
             json,
             @"""" + key + @""": " + value,
             1);
+    }
+
+    private sealed class JsonFieldSpan
+    {
+        internal string Name;
+        internal int Start;
+        internal int Length;
+    }
+
+    private static string ReadSuperExtremeQuality()
+    {
+        return ReadSuperExtremeResource("super-extreme-qualityconfig.json");
+    }
+
+    private static string ReadSuperExtremeResource(string name)
+    {
+        using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
+        {
+            if (stream == null) throw new InvalidDataException("缺少超极致画质配置资源。");
+            using (StreamReader reader = new StreamReader(stream, Encoding.UTF8, true)) return reader.ReadToEnd();
+        }
+    }
+
+    private static void SkipJsonWhitespace(string json, ref int position)
+    {
+        while (position < json.Length && Char.IsWhiteSpace(json[position])) position++;
+    }
+
+    private static void SkipJsonString(string json, ref int position)
+    {
+        if (position >= json.Length || json[position] != '"') throw new InvalidDataException("JSON 字符串无效。");
+        position++;
+        while (position < json.Length)
+        {
+            char current = json[position++];
+            if (current == '\\') { position++; continue; }
+            if (current == '"') return;
+        }
+        throw new InvalidDataException("JSON 字符串未结束。");
+    }
+
+    // Preserve unknown settings verbatim, even when they contain nested objects
+    // or keys with the same name as a managed top-level setting.
+    private static List<JsonFieldSpan> ReadTopLevelJsonFields(string json, out int closingBrace)
+    {
+        try
+        {
+            if (!(NativeFpsTool.Json.DeserializeObject(json) is Dictionary<string, object>))
+                throw new InvalidDataException("配置根节点不是 JSON 对象。");
+        }
+        catch (Exception ex) { throw new InvalidDataException("配置不是有效的 JSON 对象。", ex); }
+
+        List<JsonFieldSpan> fields = new List<JsonFieldSpan>();
+        HashSet<string> names = new HashSet<string>(StringComparer.Ordinal);
+        int position = 0;
+        SkipJsonWhitespace(json, ref position);
+        if (position >= json.Length || json[position++] != '{') throw new InvalidDataException("配置根节点无效。");
+        while (true)
+        {
+            SkipJsonWhitespace(json, ref position);
+            if (position >= json.Length) throw new InvalidDataException("配置对象未结束。");
+            if (json[position] == '}') { closingBrace = position; return fields; }
+            int nameStart = position;
+            SkipJsonString(json, ref position);
+            string name = NativeFpsTool.Json.Deserialize<string>(json.Substring(nameStart, position - nameStart));
+            if (!names.Add(name)) throw new InvalidDataException("配置包含重复字段：" + name);
+            SkipJsonWhitespace(json, ref position);
+            if (position >= json.Length || json[position++] != ':') throw new InvalidDataException("配置字段缺少冒号。");
+            SkipJsonWhitespace(json, ref position);
+            int valueStart = position;
+            if (position >= json.Length) throw new InvalidDataException("配置字段缺少值。");
+            if (json[position] == '"') SkipJsonString(json, ref position);
+            else if (json[position] == '{' || json[position] == '[')
+            {
+                Stack<char> brackets = new Stack<char>();
+                do
+                {
+                    char current = json[position];
+                    if (current == '"') { SkipJsonString(json, ref position); continue; }
+                    if (current == '{' || current == '[') brackets.Push(current);
+                    else if (current == '}' || current == ']') brackets.Pop();
+                    position++;
+                } while (position < json.Length && brackets.Count > 0);
+                if (brackets.Count != 0) throw new InvalidDataException("配置字段未结束。");
+            }
+            else
+            {
+                while (position < json.Length && json[position] != ',' && json[position] != '}') position++;
+            }
+            int valueEnd = position;
+            while (valueEnd > valueStart && Char.IsWhiteSpace(json[valueEnd - 1])) valueEnd--;
+            fields.Add(new JsonFieldSpan { Name = name, Start = valueStart, Length = valueEnd - valueStart });
+            SkipJsonWhitespace(json, ref position);
+            if (position >= json.Length) throw new InvalidDataException("配置对象未结束。");
+            if (json[position] == ',') { position++; continue; }
+            if (json[position] == '}') { closingBrace = position; return fields; }
+            throw new InvalidDataException("配置字段分隔符无效。");
+        }
+    }
+
+    private static Dictionary<string, JsonFieldSpan> IndexJsonFields(List<JsonFieldSpan> fields)
+    {
+        Dictionary<string, JsonFieldSpan> result = new Dictionary<string, JsonFieldSpan>(StringComparer.Ordinal);
+        foreach (JsonFieldSpan field in fields) result.Add(field.Name, field);
+        return result;
+    }
+
+    private static string ReadTopLevelJsonNumber(string json, string key)
+    {
+        try
+        {
+            int ignored;
+            JsonFieldSpan field;
+            if (!IndexJsonFields(ReadTopLevelJsonFields(json, out ignored)).TryGetValue(key, out field)) return "?";
+            string value = json.Substring(field.Start, field.Length);
+            return Regex.IsMatch(value, @"^-?\d+(\.\d+)?$") ? value : "?";
+        }
+        catch { return "?"; }
+    }
+
+    private static bool SameJsonValue(string left, string right)
+    {
+        decimal leftNumber, rightNumber;
+        if (Decimal.TryParse(left, NumberStyles.Float, CultureInfo.InvariantCulture, out leftNumber) &&
+            Decimal.TryParse(right, NumberStyles.Float, CultureInfo.InvariantCulture, out rightNumber))
+            return leftNumber == rightNumber;
+        return NativeFpsTool.Json.Serialize(NativeFpsTool.Json.DeserializeObject(left)) ==
+               NativeFpsTool.Json.Serialize(NativeFpsTool.Json.DeserializeObject(right));
+    }
+
+    private static bool MatchesSuperExtremeQuality(string quality)
+    {
+        try
+        {
+            string snapshot = ReadSuperExtremeQuality();
+            int ignored;
+            Dictionary<string, JsonFieldSpan> actual = IndexJsonFields(ReadTopLevelJsonFields(quality, out ignored));
+            foreach (JsonFieldSpan field in ReadTopLevelJsonFields(snapshot, out ignored))
+            {
+                if (field.Name == "frame") continue;
+                JsonFieldSpan existing;
+                if (!actual.TryGetValue(field.Name, out existing) ||
+                    !SameJsonValue(quality.Substring(existing.Start, existing.Length), snapshot.Substring(field.Start, field.Length)))
+                    return false;
+            }
+            return true;
+        }
+        catch { return false; }
+    }
+
+    private static bool MatchesSuperExtremeOpt()
+    {
+        try
+        {
+            string opt = File.ReadAllText(Path.Combine(configDir, "optconfig"), Encoding.UTF8);
+            string snapshot = ReadSuperExtremeResource("super-extreme-optconfig.json");
+            int ignored;
+            Dictionary<string, JsonFieldSpan> actual = IndexJsonFields(ReadTopLevelJsonFields(opt, out ignored));
+            foreach (JsonFieldSpan field in ReadTopLevelJsonFields(snapshot, out ignored))
+            {
+                JsonFieldSpan existing;
+                if (!actual.TryGetValue(field.Name, out existing) ||
+                    !SameJsonValue(opt.Substring(existing.Start, existing.Length), snapshot.Substring(field.Start, field.Length)))
+                    return false;
+            }
+            return true;
+        }
+        catch { return false; }
+    }
+
+    private static string MergeSuperExtremeOpt(string opt)
+    {
+        string snapshot = ReadSuperExtremeResource("super-extreme-optconfig.json");
+        int ignored;
+        List<JsonFieldSpan> currentFields = ReadTopLevelJsonFields(opt, out ignored);
+        Dictionary<string, JsonFieldSpan> current = IndexJsonFields(currentFields);
+        Dictionary<string, JsonFieldSpan> desired = IndexJsonFields(ReadTopLevelJsonFields(snapshot, out ignored));
+        if (desired.Count != 2 || !desired.ContainsKey("yingguang_sen") || !desired.ContainsKey("illum_auto_switch"))
+            throw new InvalidDataException("超极致画质的荧光配置资源无效。");
+        foreach (string name in desired.Keys)
+        {
+            JsonFieldSpan field;
+            decimal value;
+            if (!current.TryGetValue(name, out field) ||
+                !Decimal.TryParse(opt.Substring(field.Start, field.Length), NumberStyles.Float, CultureInfo.InvariantCulture, out value) ||
+                (name == "illum_auto_switch" && value != 0 && value != 1))
+                throw new InvalidDataException("optconfig 中的荧光字段缺失或格式未知，已取消写入：" + name);
+        }
+        StringBuilder merged = new StringBuilder();
+        int cursor = 0;
+        foreach (JsonFieldSpan field in currentFields)
+        {
+            JsonFieldSpan replacement;
+            if (!desired.TryGetValue(field.Name, out replacement)) continue;
+            merged.Append(opt, cursor, field.Start - cursor);
+            merged.Append(snapshot, replacement.Start, replacement.Length);
+            cursor = field.Start + field.Length;
+        }
+        merged.Append(opt.Substring(cursor));
+        string result = merged.ToString();
+        ReadTopLevelJsonFields(result, out ignored);
+        return result;
+    }
+
+    private static PresetData MergeSuperExtremeConfig(string pc, string quality, PresetData target, int frame)
+    {
+        int ignored, qualityEnd;
+        Dictionary<string, JsonFieldSpan> pcFields = IndexJsonFields(ReadTopLevelJsonFields(pc, out ignored));
+        JsonFieldSpan resolution;
+        if (!pcFields.TryGetValue("resolution", out resolution) ||
+            !Regex.IsMatch(pc.Substring(resolution.Start, resolution.Length), @"^\[\s*\d+\s*,\s*\d+\s*\]$"))
+            throw new InvalidDataException("pcconfig 中没有唯一有效的分辨率，已取消写入。");
+        string mergedPc = pc.Substring(0, resolution.Start) + "[2560, 1440]" + pc.Substring(resolution.Start + resolution.Length);
+
+        List<JsonFieldSpan> currentFields = ReadTopLevelJsonFields(quality, out qualityEnd);
+        Dictionary<string, JsonFieldSpan> current = IndexJsonFields(currentFields);
+        if (!current.ContainsKey("frame")) throw new InvalidDataException("qualityconfig 中缺少帧率字段，已取消写入。");
+        List<JsonFieldSpan> presetFields = ReadTopLevelJsonFields(target.Quality, out ignored);
+        Dictionary<string, JsonFieldSpan> preset = IndexJsonFields(presetFields);
+        if (!preset.ContainsKey("frame")) throw new InvalidDataException("超极致画质缺少帧率字段。");
+
+        StringBuilder merged = new StringBuilder();
+        int cursor = 0;
+        foreach (JsonFieldSpan existing in currentFields)
+        {
+            JsonFieldSpan desired;
+            if (!preset.TryGetValue(existing.Name, out desired)) continue;
+            merged.Append(quality, cursor, existing.Start - cursor);
+            merged.Append(existing.Name == "frame" ? frame.ToString(CultureInfo.InvariantCulture) :
+                target.Quality.Substring(desired.Start, desired.Length));
+            cursor = existing.Start + existing.Length;
+        }
+        merged.Append(quality, cursor, qualityEnd - cursor);
+        bool hasField = currentFields.Count > 0;
+        foreach (JsonFieldSpan desired in presetFields)
+        {
+            if (current.ContainsKey(desired.Name)) continue;
+            if (hasField) merged.Append(',');
+            merged.Append(NativeFpsTool.Json.Serialize(desired.Name)).Append(':');
+            merged.Append(desired.Name == "frame" ? frame.ToString(CultureInfo.InvariantCulture) :
+                target.Quality.Substring(desired.Start, desired.Length));
+            hasField = true;
+        }
+        merged.Append(quality.Substring(qualityEnd));
+        string mergedQuality = merged.ToString();
+        ReadTopLevelJsonFields(mergedPc, out ignored);
+        ReadTopLevelJsonFields(mergedQuality, out ignored);
+        return new PresetData(mergedPc, mergedQuality);
+    }
+
+    private static byte[] ReadConfigBytes(FileStream stream)
+    {
+        if (stream.Length > 8 * 1024 * 1024) throw new InvalidDataException("配置文件过大，已取消写入。");
+        byte[] result = new byte[(int)stream.Length];
+        stream.Position = 0;
+        int offset = 0;
+        while (offset < result.Length)
+        {
+            int count = stream.Read(result, offset, result.Length - offset);
+            if (count == 0) throw new EndOfStreamException("读取配置文件不完整。");
+            offset += count;
+        }
+        return result;
+    }
+
+    private static string DecodeConfig(byte[] bytes)
+    {
+        using (MemoryStream stream = new MemoryStream(bytes))
+        using (StreamReader reader = new StreamReader(stream, new UTF8Encoding(false, true), true)) return reader.ReadToEnd();
+    }
+
+    private static void WriteConfigBytes(FileStream stream, byte[] bytes)
+    {
+        stream.Position = 0;
+        stream.Write(bytes, 0, bytes.Length);
+        stream.SetLength(bytes.Length);
+        stream.Flush(true);
+    }
+
+    private static void WriteSuperExtremeJournal(string path, Dictionary<string, object> journal, bool firstWrite)
+    {
+        string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(temporary, NativeFpsTool.Json.Serialize(journal), new UTF8Encoding(false));
+            if (firstWrite) File.Move(temporary, path); else File.Replace(temporary, path, null);
+        }
+        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+    }
+
+    private static void CheckSuperExtremeJournals(string backupDir)
+    {
+        foreach (string path in Directory.GetFiles(backupDir, "super-extreme-*.json"))
+        {
+            Dictionary<string, object> journal;
+            try { journal = NativeFpsTool.Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(path, Encoding.UTF8)); }
+            catch (Exception ex) { throw new InvalidDataException("画质操作记录无法读取，请检查：" + path, ex); }
+            object state;
+            if (journal == null || !journal.TryGetValue("state", out state) ||
+                (Convert.ToString(state, CultureInfo.InvariantCulture) != "committed" &&
+                 Convert.ToString(state, CultureInfo.InvariantCulture) != "rolled-back"))
+                throw new InvalidDataException("上次超极致画质操作未完成，请先检查备份及记录：" + path);
+        }
+    }
+
+    private static void ApplySuperExtremeConfig(PresetData target, int frame, out string pcBackup, out string qualityBackup, out string optBackup)
+    {
+        string backupDir = ProfileBackupDirectory();
+        Directory.CreateDirectory(backupDir);
+        CheckSuperExtremeJournals(backupDir);
+        string id = NewProfileBackupStamp();
+        pcBackup = Path.Combine(backupDir, "pcconfig." + id + ".bak");
+        qualityBackup = Path.Combine(backupDir, "qualityconfig." + id + ".bak");
+        optBackup = Path.Combine(backupDir, "optconfig." + id + ".bak");
+        string journalPath = Path.Combine(backupDir, "super-extreme-" + id + ".json");
+        string optPath = Path.Combine(configDir, "optconfig");
+        if (!File.Exists(optPath)) throw new InvalidDataException("缺少游戏荧光配置 optconfig，已取消写入。");
+
+        using (FileStream pcStream = new FileStream(pcConfigPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        using (FileStream qualityStream = new FileStream(qualityConfigPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        using (FileStream optStream = new FileStream(optPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            CheckSuperExtremeJournals(backupDir);
+            byte[] pcBefore = ReadConfigBytes(pcStream);
+            byte[] qualityBefore = ReadConfigBytes(qualityStream);
+            byte[] optBefore = ReadConfigBytes(optStream);
+            PresetData merged = MergeSuperExtremeConfig(DecodeConfig(pcBefore), DecodeConfig(qualityBefore), target, frame);
+            byte[] pcAfter = new UTF8Encoding(false).GetBytes(merged.Pc);
+            byte[] qualityAfter = new UTF8Encoding(false).GetBytes(merged.Quality);
+            byte[] optAfter = new UTF8Encoding(false).GetBytes(MergeSuperExtremeOpt(DecodeConfig(optBefore)));
+            File.WriteAllBytes(pcBackup, pcBefore);
+            File.WriteAllBytes(qualityBackup, qualityBefore);
+            File.WriteAllBytes(optBackup, optBefore);
+            if (FpsSha256File(pcBackup) != FpsSha256(pcBefore) || FpsSha256File(qualityBackup) != FpsSha256(qualityBefore) ||
+                FpsSha256File(optBackup) != FpsSha256(optBefore))
+                throw new IOException("画质配置备份校验失败，未写入游戏配置。");
+            Dictionary<string, object> journal = new Dictionary<string, object> {
+                {"state", "prepared"}, {"preset", SuperExtremePreset}, {"frame", frame},
+                {"pcBackup", pcBackup}, {"qualityBackup", qualityBackup}, {"optBackup", optBackup},
+                {"pcBeforeSha256", FpsSha256(pcBefore)}, {"qualityBeforeSha256", FpsSha256(qualityBefore)}, {"optBeforeSha256", FpsSha256(optBefore)},
+                {"pcAfterSha256", FpsSha256(pcAfter)}, {"qualityAfterSha256", FpsSha256(qualityAfter)}, {"optAfterSha256", FpsSha256(optAfter)}
+            };
+            WriteSuperExtremeJournal(journalPath, journal, true);
+            try
+            {
+                WriteConfigBytes(pcStream, pcAfter);
+                WriteConfigBytes(qualityStream, qualityAfter);
+                WriteConfigBytes(optStream, optAfter);
+                if (FpsSha256File(pcStream) != FpsSha256(pcAfter) || FpsSha256File(qualityStream) != FpsSha256(qualityAfter) ||
+                    FpsSha256File(optStream) != FpsSha256(optAfter))
+                    throw new IOException("画质配置写入校验失败。");
+                journal["state"] = "committed";
+                WriteSuperExtremeJournal(journalPath, journal, false);
+            }
+            catch (Exception writeError)
+            {
+                try
+                {
+                    WriteConfigBytes(pcStream, pcBefore);
+                    WriteConfigBytes(qualityStream, qualityBefore);
+                    WriteConfigBytes(optStream, optBefore);
+                    if (FpsSha256File(pcStream) != FpsSha256(pcBefore) || FpsSha256File(qualityStream) != FpsSha256(qualityBefore) ||
+                        FpsSha256File(optStream) != FpsSha256(optBefore))
+                        throw new IOException("回滚后的配置校验失败。");
+                    journal["state"] = "rolled-back";
+                    WriteSuperExtremeJournal(journalPath, journal, false);
+                }
+                catch (Exception rollbackError)
+                {
+                    throw new IOException("画质写入失败，回滚未能确认；请检查备份及记录：" + journalPath + "；" + rollbackError.Message, writeError);
+                }
+                throw new IOException("画质写入失败，原配置已恢复：" + writeError.Message, writeError);
+            }
+        }
     }
 
     private static PresetData MergePresetWithCurrentConfig(PresetData target)
@@ -1786,7 +2256,6 @@ internal static class LifeAfterPresetLauncher
                 }
             }
 
-            if (result.Count > 4) result.RemoveRange(4, result.Count - 4);
             return result;
         }
 
@@ -1884,9 +2353,10 @@ internal static class LifeAfterPresetLauncher
 
     private static string FpsBackupDirectory()
     {
-        return String.IsNullOrEmpty(gameRoot)
-            ? null
-            : Path.Combine(gameRoot, @"Documents\fps_unlock_backups");
+        if (String.IsNullOrEmpty(gameRoot)) return null;
+        string configured = Environment.GetEnvironmentVariable("LIFEAFTER_FPS_BACKUP_DIR");
+        return String.IsNullOrWhiteSpace(configured)
+            ? Path.Combine(gameRoot, @"Documents\fps_unlock_backups") : Path.GetFullPath(configured.Trim());
     }
 
     private static string FpsRootPackagePath()
@@ -1949,7 +2419,12 @@ internal static class LifeAfterPresetLauncher
 
     private static string FpsInstallId()
     {
-        string normalizedRoot = Path.GetFullPath(gameRoot)
+        return FpsInstallIdForRoot(gameRoot);
+    }
+
+    private static string FpsInstallIdForRoot(string root)
+    {
+        string normalizedRoot = Path.GetFullPath(root)
             .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
             .ToUpperInvariant();
         return FpsSha256(Encoding.UTF8.GetBytes(normalizedRoot)).Substring(0, 16);
@@ -2295,6 +2770,8 @@ internal static class LifeAfterPresetLauncher
 
     private static string FpsConsentPath()
     {
+        string configured = Environment.GetEnvironmentVariable("LIFEAFTER_FPS_CONSENT_FILE");
+        if (!String.IsNullOrWhiteSpace(configured)) return Path.GetFullPath(configured.Trim());
         return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LifeAfterGraphicsLauncher", "fps-consent.txt");
     }
 
@@ -2332,6 +2809,7 @@ internal static class LifeAfterPresetLauncher
 
         FpsPatchDefinition definition = null;
         string backupPath = null;
+        string verifiedBaseline;
         using (FileStream stream = new FileStream(
             packagePath, FileMode.Open, FileAccess.ReadWrite, FileShare.Read))
         {
@@ -2356,6 +2834,7 @@ internal static class LifeAfterPresetLauncher
             string normalizedHash = ComputeFpsNormalizedArchiveHash(stream, record, originalPatch);
             FpsCompatibilityProfile profile = BuildFpsCompatibilityProfile(normalizedHash);
             string baseline = FpsOfficialBaselinePath(profile);
+            verifiedBaseline = baseline;
             bool writeNeeded = !currentHash.Equals(
                 definition.SlotSha256, StringComparison.OrdinalIgnoreCase);
             EnsureFpsBackupCapacity(
@@ -2389,7 +2868,7 @@ internal static class LifeAfterPresetLauncher
             }
         }
 
-        string cleanupNotice = AutoPruneFpsTransactionBackups();
+        string cleanupNotice = AutoPruneFpsTransactionBackups(verifiedBaseline);
         WriteLog("FpsUnlock target=" + target.ToString(CultureInfo.InvariantCulture) +
                  " platform=" + DetectGamePlatformId(gameRoot) +
                  " backup=" + backupPath + " " + cleanupNotice);
@@ -2493,7 +2972,7 @@ internal static class LifeAfterPresetLauncher
             throw;
         }
 
-        string cleanupNotice = AutoPruneFpsTransactionBackups();
+        string cleanupNotice = AutoPruneFpsTransactionBackups(recovery.Path);
         WriteLog("FpsUnlock restore-from-original-backup backup=" +
             currentBackupPath + " source=" + recovery.Path + " " + cleanupNotice);
         return "已使用已验证的官方原始 NPK 备份恢复帧率逻辑；当前包体已恢复官方 120 FPS。" +
@@ -2538,6 +3017,7 @@ internal static class LifeAfterPresetLauncher
             throw new InvalidOperationException("未找到兼容的游戏 NPK 包。");
 
         string backupPath;
+        string verifiedBaseline;
         using (FileStream stream = new FileStream(
             packagePath, FileMode.Open, FileAccess.ReadWrite, FileShare.Read))
         {
@@ -2555,6 +3035,7 @@ internal static class LifeAfterPresetLauncher
             string normalizedHash = ComputeFpsNormalizedArchiveHash(stream, record, originalPatch);
             FpsCompatibilityProfile profile = BuildFpsCompatibilityProfile(normalizedHash);
             string baseline = FpsOfficialBaselinePath(profile);
+            verifiedBaseline = baseline;
             bool writeNeeded = !currentHash.Equals(
                 record.PatchSet.OriginalSlotSha256, StringComparison.OrdinalIgnoreCase);
             EnsureFpsBackupCapacity(
@@ -2584,7 +3065,7 @@ internal static class LifeAfterPresetLauncher
             }
         }
 
-        string cleanupNotice = AutoPruneFpsTransactionBackups();
+        string cleanupNotice = AutoPruneFpsTransactionBackups(verifiedBaseline);
         WriteLog("FpsUnlock restore backup=" + backupPath + " " + cleanupNotice);
         return "已恢复官方原始 120 FPS 槽位。" + Environment.NewLine +
                "恢复前完整备份：" + backupPath + Environment.NewLine +
@@ -3059,6 +3540,15 @@ internal static class LifeAfterPresetLauncher
         List<string> roots = new List<string> { currentRoot };
         if (!Path.GetFullPath(oldRoot).TrimEnd('\\').Equals(Path.GetFullPath(currentRoot).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
             roots.Add(oldRoot);
+        string additionalRoot = Environment.GetEnvironmentVariable("LIFEAFTER_ADDITIONAL_FPS_PROFILE_ROOT");
+        if (!String.IsNullOrWhiteSpace(additionalRoot))
+        {
+            bool alreadyListed = false;
+            foreach (string existing in roots)
+                if (Path.GetFullPath(existing).TrimEnd('\\').Equals(Path.GetFullPath(additionalRoot).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                    alreadyListed = true;
+            if (!alreadyListed) roots.Add(additionalRoot);
+        }
         FpsPatchSet found = null;
         foreach (string root in roots)
         {
@@ -3444,7 +3934,7 @@ internal static class LifeAfterPresetLauncher
         return backups.ToArray();
     }
 
-    private static int PruneFpsTransactionBackups(int keepLatestCount)
+    private static int PruneFpsTransactionBackups(int keepLatestCount, string verifiedBaseline = null)
     {
         if (keepLatestCount < 0)
             throw new ArgumentOutOfRangeException("keepLatestCount");
@@ -3454,11 +3944,15 @@ internal static class LifeAfterPresetLauncher
         int retainedTransactions = 0;
         for (int index = 0; index < backups.Length; index++)
         {
-            // An "original" transaction backup is itself an official recovery
-            // point. Keep it permanently; only ordinary pre-change snapshots
-            // participate in retention/pruning.
+            if ((backups[index].Attributes & FileAttributes.ReparsePoint) != 0 ||
+                String.Equals(backups[index].FullName, verifiedBaseline, StringComparison.OrdinalIgnoreCase)) continue;
             if (IsFpsPermanentTransactionBackup(backups[index]))
+            {
+                if (String.IsNullOrEmpty(verifiedBaseline)) continue;
+                backups[index].Delete();
+                removed++;
                 continue;
+            }
             if (retainedTransactions++ < keepLatestCount)
             {
                 continue;
@@ -3469,15 +3963,16 @@ internal static class LifeAfterPresetLauncher
         return removed;
     }
 
-    private static string AutoPruneFpsTransactionBackups()
+    private static string AutoPruneFpsTransactionBackups(string verifiedBaseline)
     {
         try
         {
-            int removed = PruneFpsTransactionBackups(1);
+            int removed = PruneFpsTransactionBackups(1, verifiedBaseline);
+            removed += BackupRetention.AfterLegacyCommit(verifiedBaseline, Path.Combine(FpsProtectedBackupRoot(), FpsInstallId()));
             return removed > 0
                 ? "自动清理了 " + removed.ToString(CultureInfo.InvariantCulture) +
-                  " 份旧事务备份；官方初始还原点与最新 1 份备份已保留。"
-                : "备份保留策略已确认：官方初始还原点 + 最新 1 份事务备份。";
+                  " 份旧备份，保留本次使用的官方基线和最近一次事务备份。"
+                : "已保留本次使用的官方基线和最近一次事务备份。";
         }
         catch (Exception ex)
         {
@@ -4636,7 +5131,7 @@ internal static class LifeAfterPresetLauncher
             Controls.Add(browseButton);
 
             presetBox.DropDownStyle = ComboBoxStyle.DropDownList;
-            presetBox.Items.AddRange(new object[] { "2K 120", "1080p 120", "1080p 60", "900p 120", "900p 60", "720p 60", "540p 60", "540p 25" });
+            presetBox.Items.AddRange(new object[] { SuperExtremePreset, "2K 120", "1080p 120", "1080p 60", "900p 120", "900p 60", "720p 60", "540p 60", "540p 25" });
             presetBox.SelectedItem = "2K 120";
             presetBox.Left = 16;
             presetBox.Top = 92;
@@ -4759,7 +5254,7 @@ internal static class LifeAfterPresetLauncher
             {
                 try
                 {
-                    OpenFolder(Path.Combine(configDir, "profile_backups"));
+                    OpenFolder(ProfileBackupDirectory());
                 }
                 catch (Exception ex)
                 {
@@ -4848,7 +5343,7 @@ internal static class LifeAfterPresetLauncher
             Controls.Add(mainLabel);
 
             mainPresetBox.DropDownStyle = ComboBoxStyle.DropDownList;
-            mainPresetBox.Items.AddRange(new object[] { "2K 120", "1080p 120", "1080p 60", "900p 120" });
+            mainPresetBox.Items.AddRange(new object[] { SuperExtremePreset, "2K 120", "1080p 120", "1080p 60", "900p 120" });
             mainPresetBox.SelectedItem = "2K 120";
             mainPresetBox.Left = 135;
             mainPresetBox.Top = 236;

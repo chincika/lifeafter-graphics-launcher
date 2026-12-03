@@ -117,7 +117,11 @@ internal sealed partial class NativeFpsTool
         return false;
     }
     private string BackupDirectory(string root)
-    { return Path.Combine(root,"帧率解锁备份","游戏内档位"); }
+    {
+        string configured=Environment.GetEnvironmentVariable("LIFEAFTER_NATIVE_FPS_BACKUP_DIR");
+        return String.IsNullOrWhiteSpace(configured)
+            ? Path.Combine(root,"帧率解锁备份","游戏内档位") : Path.GetFullPath(configured.Trim());
+    }
     private static FileStream[] Open(string root, bool write)
     {
         FileStream[] f=new FileStream[2];
@@ -211,11 +215,11 @@ internal sealed partial class NativeFpsTool
     private static string[] ConfigHashes(string root)
     {return new[]{"pcconfig","qualityconfig","optconfig"}.Select(x=>Path.Combine(root,"Documents","configs",x)).Select(x=>File.Exists(x)?FileHash(x):"absent").ToArray();}
     private static bool Same(string[] a,string[] b) {return a.SequenceEqual(b,StringComparer.Ordinal);}
-    internal Dictionary<string,object> Apply(string input,bool agreed)
+    internal Dictionary<string,object> Apply(string input,bool agreed,bool followUpdates = false)
     {
         if(!agreed) throw new InvalidOperationException("请先阅读并勾选实验版风险说明。");
         string root=Resolve(input); EnsureStopped();
-        if(!FixedCompatible(root)) return AdaptiveApply(root);
+        if(!FixedCompatible(root)) return AdaptiveApply(root,followUpdates);
         using(Mutex mutex=new Mutex(false,"Local\\Native240OptionV03-"+Hash(Encoding.UTF8.GetBytes(root.ToUpperInvariant())).Substring(0,20)))
         {
             if(!mutex.WaitOne(0)) throw new IOException("另一个工具正在操作此包体。");
@@ -249,7 +253,9 @@ internal sealed partial class NativeFpsTool
                             throw new IOException("安装后整包校验失败。");
                         if(!Same(configs,ConfigHashes(root))) throw new IOException("操作期间游戏配置发生变化。");
                         journal["state"]="installed"; SaveJournal(journalPath,journal);
-                        return Result(root,"native","安装完成。请在游戏显示设置中选择 180 / 240 / 300 / 360 帧。",dir);
+                        var result = Result(root,"native","安装完成。请在游戏显示设置中选择 180 / 240 / 300 / 360 帧。",dir);
+                        result["message"] = (string)result["message"] + BackupRetention.AfterNativeCommit(root, dir);
+                        return result;
                     }
                     catch
                     {
@@ -345,7 +351,13 @@ internal sealed partial class NativeFpsTool
                             throw new IOException("恢复后整包校验失败。");
                         if(config!=null) {WriteAt(config.Stream,0,config.After);config.Stream.SetLength(config.After.Length);config.Stream.Flush(true);
                             if(Hash(ReadAt(config.Stream,0,config.After.Length))!=Hash(config.After))throw new IOException("帧率配置恢复校验失败。");}
-                        return Result(root,"official","已恢复原始包体。"+(config!=null?"新增帧率档位已恢复到原有 120 档。":""),dir);
+                        SaveJournal(Path.Combine(dir, "journal.json"), new Dictionary<string,object>{
+                            {"version","0.4.0"}, {"root",root}, {"state","restored"},
+                            {"before",beforeHashes}, {"createdUtc",DateTime.UtcNow.ToString("O")}
+                        });
+                        var result = Result(root,"official","已恢复原始包体。"+(config!=null?"新增帧率档位已恢复到原有 120 档。":""),dir);
+                        result["message"] = (string)result["message"] + BackupRetention.AfterNativeCommit(root, dir);
+                        return result;
                     }
                     catch
                     {

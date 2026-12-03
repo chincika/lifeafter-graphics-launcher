@@ -39,7 +39,7 @@ assert native('status')['state']=='official'
 # restoration after the default backup location moves into the game folder.
 run('--fps-apply',180)
 assert json.loads(run('--fps-status'))['state']=='conditional-180'
-assert '来源未知' in native('apply',ok=False)
+assert '兼容性检查' in native('apply',ok=False)
 new_cache=(root/'帧率解锁备份'/'auto-fps-profiles').resolve()
 old_cache=Path(TEST_ENV['LIFEAFTER_LEGACY_FPS_PROFILE_ROOT']).resolve()
 assert FIXTURE in new_cache.parents and FIXTURE in old_cache.parents

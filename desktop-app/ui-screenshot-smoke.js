@@ -28,6 +28,9 @@ const schedulingOutput = path.resolve(
   process.env.LAUNCHER_SCHEDULING_UI_SCREENSHOT ||
     path.join(__dirname, 'ui-smoke-scheduling.png')
 );
+const superExtremeOutput = path.resolve(
+  process.env.LAUNCHER_SUPER_EXTREME_UI_SCREENSHOT || path.join(__dirname, 'ui-smoke-super-extreme.png')
+);
 
 const processScheduling = {
   topology: {
@@ -51,6 +54,7 @@ const processScheduling = {
     }))
   },
   policies: {
+    '超极致画质': { priority: 'high', cpuMode: 'all', cpuSetIds: [], excludeCpu0: false },
     '2K 120': { priority: 'high', cpuMode: 'all', cpuSetIds: [], excludeCpu0: false },
     '1080p 120': { priority: 'high', cpuMode: 'all', cpuSetIds: [], excludeCpu0: false },
     '1080p 60': { priority: 'normal', cpuMode: 'system', cpuSetIds: [], excludeCpu0: false },
@@ -99,10 +103,10 @@ let historyEnabled = true;
 let updateFrequency = 'startup';
 const updateState = {
   phase: 'current',
-    currentVersion: '2.6.0',
-    latestVersion: '2.6.0',
+    currentVersion: '3.1.0',
+    latestVersion: '3.1.0',
   progress: 100,
-    message: '当前已是最新版本 v2.6.0',
+    message: '当前已是最新版本 v3.1.0',
   releaseUrl: 'https://github.com/chincika/lifeafter-graphics-launcher/releases/tag/v2.2.0',
   downloadedPath: '',
   error: '',
@@ -150,10 +154,18 @@ const installations = {
 
 let consentAccepted = true;
 let smokeNotices = [];
+let smokeInstances = [];
+let confirmedUpdates = 0;
+let postponedUpdates = 0;
 const presentedNotices = new Set();
 ipcMain.handle('launcher:fps-consent-status', async () => ({ ok: true, data: { accepted: consentAccepted } }));
 ipcMain.handle('launcher:fps-consent-accept', async () => { consentAccepted = true; return { ok: true }; });
 ipcMain.handle('launcher:get-notices', async (_event, history) => ({ ok: true, messages: smokeNotices.filter(item => history || !presentedNotices.has(item.id)) }));
+ipcMain.handle('launcher:get-notice-archive', async () => ({ ok: true, messages: smokeNotices.map(item => ({ ...item, active: true })) }));
+ipcMain.handle('launcher:set-primary-instance', async (_event, pid) => {
+  smokeInstances = smokeInstances.map(item => ({ ...item, isPrimary: item.pid === pid }));
+  return { ok: true, data: { capturedAt: Date.now(), instances: smokeInstances } };
+});
 ipcMain.on('launcher:notice-presented', (_event, item) => presentedNotices.add(item.id));
 ipcMain.handle('launcher:ack-notice', async () => ({ ok: true }));
 ipcMain.handle('launcher:init', async () => ({
@@ -195,6 +207,14 @@ ipcMain.handle('launcher:check-for-updates', async () => ({
   updateAvailable: false,
   data: { ...updateState, frequency: updateFrequency }
 }));
+ipcMain.handle('launcher:confirm-installed-update', async () => {
+  confirmedUpdates += 1;
+  return { ok: true, scheduled: true, data: { ...updateState, installKind: 'installed', awaitingConsent: false } };
+});
+ipcMain.handle('launcher:postpone-installed-update', async () => {
+  postponedUpdates += 1;
+  return { ok: true, data: { ...updateState, installKind: 'installed', awaitingConsent: true, updatePostponed: true, updatePromptSerial: 1 } };
+});
 ipcMain.handle('launcher:get-history', async (_event, range) => ({
   ok: true,
   data: {
@@ -216,7 +236,7 @@ ipcMain.handle('launcher:get-history', async (_event, range) => ({
 }));
 ipcMain.handle('launcher:apply-preset', async (_event, payload) => {
   lastPresetPayload = payload;
-  return { ok: true, text: '启动模式：性能优先' };
+  return { ok: true, text: payload.preset === '超极致画质' ? '帧率已回退至 120 FPS' : '启动模式：性能优先' };
 });
 ipcMain.handle('launcher:set-performance-mode', async (_event, enabled) => {
   savedPerformanceMode = enabled === true;
@@ -278,7 +298,9 @@ app.whenReady().then(async () => {
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      offscreen: true,
+      backgroundThrottling: false
     }
   });
 
@@ -301,6 +323,168 @@ app.whenReady().then(async () => {
   await new Promise(resolve => setTimeout(resolve, 500));
   const performanceImage = await win.webContents.capturePage();
   fs.writeFileSync(performanceOutput, performanceImage.toPNG());
+
+  smokeInstances = Array.from({ length: 5 }, (_, index) => ({
+    pid: 1001 + index, name: `测试账号${index + 1}`, isPrimary: index === 0,
+    width: index === 0 ? 2560 : 960, height: index === 0 ? 1440 : 540,
+    cpuPercent: 5 + index, workingSetBytes: 2 * 1024 ** 3, runningSeconds: 3600 - index * 60
+  }));
+  smokeNotices = Array.from({ length: 9 }, (_, index) => ({ id: `sample-${index}`, version: '1', digest: `sample-${index}`, type: 'notice',
+    title: `示例公告 ${index + 1}`, body: '仅用于界面验证', expiresAt: '2099-01-01T00:00:00Z' }));
+  win.setSize(1280, 820);
+  await win.webContents.executeJavaScript(`renderInstances(${JSON.stringify({ capturedAt: Date.now(), instances: smokeInstances })}); updatePreset('超极致画质')`);
+  await win.webContents.executeJavaScript('refreshNoticeLists()');
+  await new Promise(resolve => setTimeout(resolve, 250));
+  const homeVisual = await win.webContents.executeJavaScript(`(() => {
+    const rect = selector => document.querySelector(selector).getBoundingClientRect();
+    return { primary: document.querySelector('#instanceList').textContent,
+      count: document.querySelectorAll('#instanceList .instance-card').length,
+      presetBottom: rect('.preset-card').bottom, instanceTop: rect('.monitor-card').top,
+      pathRight: rect('#chooseRootButton').right, noticeLeft: rect('.home-notices').left,
+      noticeCount: document.querySelectorAll('#homeNoticeList .notice-row').length,
+      firstPreset: document.querySelector('.quality-tabs button').dataset.preset,
+      planOnHome: Boolean(document.querySelector('#launchView #plansCard')) };
+  })()`);
+  if (homeVisual.count !== 1 || !homeVisual.primary.includes('测试账号1') || homeVisual.primary.includes('测试账号2') ||
+      homeVisual.instanceTop < homeVisual.presetBottom || homeVisual.pathRight > homeVisual.noticeLeft ||
+      homeVisual.firstPreset !== '超极致画质' || homeVisual.planOnHome || homeVisual.noticeCount !== 9) {
+    throw Error(`Installed home layout mismatch: ${JSON.stringify(homeVisual)}`);
+  }
+  const homeScroll = await win.webContents.executeJavaScript(`(() => {
+    const list = document.querySelector('#homeNoticeList'), main = document.querySelector('.main');
+    const left = document.querySelector('.left-stack').getBoundingClientRect(), right = document.querySelector('.home-notices').getBoundingClientRect();
+    const before = main.scrollTop; list.scrollTop = list.scrollHeight;
+    const result = list.scrollHeight > list.clientHeight && list.scrollTop > 0 && main.scrollTop === before && Math.abs(left.bottom - right.bottom) < 2;
+    list.scrollTop = 0; return result;
+  })()`);
+  if (!homeScroll) throw Error('Home notice list did not scroll independently or align with the left column');
+  const homeOutput = path.resolve(process.env.LAUNCHER_INSTALLED_HOME_SCREENSHOT || path.join(__dirname, 'ui-smoke-installed-home.png'));
+  fs.writeFileSync(homeOutput, (await win.webContents.capturePage()).toPNG());
+  const offered = { ...updateState, installKind: 'installed', phase: 'available', latestVersion: '3.2.0',
+    awaitingConsent: true, updatePromptSerial: 1, releaseNotes: '测试更新说明' };
+  await win.webContents.executeJavaScript(`renderUpdateState(${JSON.stringify(offered)})`);
+  if (!await win.webContents.executeJavaScript("!document.querySelector('#updatePromptModal').hidden") || confirmedUpdates) throw Error('Update prompt did not wait for consent');
+  if (process.env.LAUNCHER_UPDATE_PROMPT_SCREENSHOT) {
+    await new Promise(resolve => setTimeout(resolve, 150));
+    fs.writeFileSync(path.resolve(process.env.LAUNCHER_UPDATE_PROMPT_SCREENSHOT), (await win.webContents.capturePage()).toPNG());
+  }
+  await win.webContents.executeJavaScript("document.querySelector('#postponeUpdate').click()");
+  if (!await win.webContents.executeJavaScript("!document.querySelector('#updateDeclinedModal').hidden && document.querySelector('#updateDeclinedModal').textContent.includes('部分功能')") || confirmedUpdates) throw Error('Postponing did not show the warning');
+  if (process.env.LAUNCHER_UPDATE_DECLINED_SCREENSHOT) {
+    await new Promise(resolve => setTimeout(resolve, 150));
+    fs.writeFileSync(path.resolve(process.env.LAUNCHER_UPDATE_DECLINED_SCREENSHOT), (await win.webContents.capturePage()).toPNG());
+  }
+  await win.webContents.executeJavaScript("document.querySelector('#acknowledgePostpone').click()");
+  await new Promise(resolve => setTimeout(resolve, 100));
+  if (postponedUpdates !== 1 || confirmedUpdates !== 0 || !await win.webContents.executeJavaScript("document.querySelector('#updateDeclinedModal').hidden")) throw Error('Postponed update was not recorded correctly');
+  await win.webContents.executeJavaScript(`renderUpdateState(${JSON.stringify({ ...offered, updatePromptSerial: 2 })})`);
+  await win.webContents.executeJavaScript("document.querySelector('#confirmUpdate').click()");
+  await new Promise(resolve => setTimeout(resolve, 100));
+  if (confirmedUpdates !== 1) throw Error('Confirming did not start the update');
+  await win.webContents.executeJavaScript(`renderUpdateState(${JSON.stringify(updateState)})`);
+  if (process.env.LAUNCHER_GLASS_COMPARE_DIR) {
+    for (const [label, blur, alpha] of [['clear', '8px', '.25'], ['soft', '12px', '.28']]) {
+      await win.webContents.executeJavaScript(`document.documentElement.style.setProperty('--glass-blur', '${blur}'); document.documentElement.style.setProperty('--color-glass-panel', 'rgb(233 244 253 / ${alpha})')`);
+      await new Promise(resolve => setTimeout(resolve, 200));
+      fs.writeFileSync(path.join(process.env.LAUNCHER_GLASS_COMPARE_DIR, `${label}.png`), (await win.webContents.capturePage()).toPNG());
+    }
+    await win.webContents.executeJavaScript("document.documentElement.style.removeProperty('--glass-blur'); document.documentElement.style.removeProperty('--color-glass-panel')");
+  }
+  await win.webContents.executeJavaScript("document.querySelector('#viewAllInstances').click()");
+  win.hide();
+  win.showInactive();
+  win.webContents.invalidate();
+  await new Promise(resolve => setTimeout(resolve, 500));
+  const instanceVisual = await win.webContents.executeJavaScript(`(() => ({
+    visible: !document.querySelector('#instancesModal').hidden,
+    count: document.querySelectorAll('#allInstancesList .all-instance').length,
+    primaryCount: document.querySelectorAll('#allInstancesList .all-instance.primary').length,
+    primaryNameFits: (() => { const e = document.querySelector('.all-instance.primary .all-instance-name b'); return e && e.scrollWidth <= e.clientWidth; })(),
+    primaryLabelSingleLine: (() => { const e = document.querySelector('.all-instance.primary .primary-label'); return e && e.getBoundingClientRect().height < 30; })(),
+    listFits: (() => { const e = document.querySelector('#allInstancesList'); return e.scrollWidth <= e.clientWidth; })(),
+    display: getComputedStyle(document.querySelector('#instancesModal')).display,
+    dialogWidth: document.querySelector('.instances-dialog').getBoundingClientRect().width,
+    centerHit: document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest('#instancesModal')?.id || '',
+    ancestors: (() => { const a=[]; let p=document.querySelector('#instancesModal').parentElement; while(p) { a.push([p.id,p.hidden,getComputedStyle(p).display]); p=p.parentElement; } return a; })(),
+    dialogBottom: document.querySelector('.instances-dialog').getBoundingClientRect().bottom,
+    height: innerHeight
+  }))()`);
+  if (!instanceVisual.visible || instanceVisual.display === 'none' || instanceVisual.centerHit !== 'instancesModal' || instanceVisual.dialogWidth < 100 || instanceVisual.count !== 5 || instanceVisual.primaryCount !== 1 || !instanceVisual.primaryNameFits || !instanceVisual.primaryLabelSingleLine || !instanceVisual.listFits || instanceVisual.dialogBottom > instanceVisual.height) {
+    throw Error(`Instance dialog mismatch: ${JSON.stringify(instanceVisual)}`);
+  }
+  const instanceOutput = path.resolve(process.env.LAUNCHER_INSTANCES_UI_SCREENSHOT || path.join(__dirname, 'ui-smoke-instances.png'));
+  const instancePng = (await win.webContents.capturePage()).toPNG();
+  if (instancePng.equals(fs.readFileSync(homeOutput))) throw Error('Instance dialog was not painted in the screenshot');
+  fs.writeFileSync(instanceOutput, instancePng);
+  win.setSize(1120, 720);
+  await new Promise(resolve => setTimeout(resolve, 200));
+  const compactDialog = await win.webContents.executeJavaScript(`(() => {
+    const list = document.querySelector('#allInstancesList');
+    const dialog = document.querySelector('.instances-dialog').getBoundingClientRect();
+    return list.scrollWidth <= list.clientWidth && dialog.top >= 0 && dialog.bottom <= innerHeight;
+  })()`);
+  if (!compactDialog) throw Error('Instance dialog overflows at the minimum window size');
+  win.setSize(1280, 820);
+  await new Promise(resolve => setTimeout(resolve, 200));
+  await win.webContents.executeJavaScript("document.querySelector('[data-primary-pid=\"1002\"]').click()");
+  await new Promise(resolve => setTimeout(resolve, 100));
+  const primaryChanged = await win.webContents.executeJavaScript("document.querySelector('#instanceList').textContent.includes('测试账号2')");
+  if (!primaryChanged) throw Error('Selecting the main instance did not update the home view');
+  await win.webContents.executeJavaScript("document.querySelector('#closeInstances').click(); switchView('multi')");
+  const multiVisible = await win.webContents.executeJavaScript("document.querySelector('#multiView').classList.contains('active') && document.querySelector('#multiView').contains(document.querySelector('#plansCard'))");
+  if (!multiVisible) throw Error('Multi-launch controls are not in their own view');
+  await win.webContents.executeJavaScript("switchView('messages')");
+  const messagesVisible = await win.webContents.executeJavaScript("document.querySelector('#messagesView').classList.contains('active') && document.querySelector('#messagesView').contains(document.querySelector('#updatePanel'))");
+  if (!messagesVisible) throw Error('Update panel is not in the messages view');
+  await win.webContents.executeJavaScript("document.querySelector('#releaseNotes').textContent = '很长的版本说明。'.repeat(600)");
+  const messagesScroll = await win.webContents.executeJavaScript(`(() => {
+    const left = document.querySelector('.messages-content-scroll'), right = document.querySelector('#noticeArchiveList');
+    const a = document.querySelector('.messages-updates').getBoundingClientRect(), b = document.querySelector('.messages-archive').getBoundingClientRect();
+    left.scrollTop = left.scrollHeight; const leftOnly = left.scrollTop > 0 && right.scrollTop === 0;
+    left.scrollTop = 0; right.scrollTop = right.scrollHeight; const rightOnly = right.scrollTop > 0 && left.scrollTop === 0;
+    right.scrollTop = 0; return leftOnly && rightOnly && Math.abs(a.bottom - b.bottom) < 2 && Math.abs(a.top - b.top) < 2;
+  })()`);
+  if (!messagesScroll) throw Error('Message panels did not scroll independently at equal height');
+  win.webContents.invalidate();
+  await new Promise(resolve => setTimeout(resolve, 250));
+  fs.writeFileSync(path.resolve(process.env.LAUNCHER_MESSAGES_UI_SCREENSHOT || path.join(__dirname, 'ui-smoke-messages.png')), (await win.webContents.capturePage()).toPNG());
+  await win.webContents.executeJavaScript("switchView('launch'); document.querySelector('#themeToggle').click()");
+  await new Promise(resolve => setTimeout(resolve, 200));
+  const darkTheme = await win.webContents.executeJavaScript("document.documentElement.dataset.theme");
+  if (darkTheme !== 'dark') throw Error('Dark theme did not activate');
+  fs.writeFileSync(path.resolve(process.env.LAUNCHER_DARK_UI_SCREENSHOT || path.join(__dirname, 'ui-smoke-dark.png')), (await win.webContents.capturePage()).toPNG());
+  await win.webContents.executeJavaScript("document.querySelector('#themeToggle').click(); renderInstances({instances:[]})");
+  smokeNotices = [];
+  presentedNotices.clear();
+
+  win.setSize(1120, 720);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  const superExtremeVisual = await win.webContents.executeJavaScript(`(async () => {
+    document.querySelector('[data-preset="超极致画质"]').click();
+    const button = document.querySelector('[data-preset="超极致画质"]');
+    const span = button.querySelector('span');
+    const buttonRect = button.getBoundingClientRect();
+    const textRect = span.getBoundingClientRect();
+    const fallbackFps = document.querySelector('#fpsValue').textContent;
+    const selected = document.querySelector('#presetSelect').value;
+    const mainOption = [...document.querySelector('#mainPreset').options].some(option => option.value === '超极致画质');
+    await applyPreset('超极致画质', false, document.querySelector('#applyButton'));
+    const activity = document.querySelector('#activityMessage').textContent;
+    renderNativeFpsStatus({ ok: true, state: 'native', gameRunning: false, updatePending: false, message: '测试' });
+    const nativeFps = document.querySelector('#fpsValue').textContent;
+    return { selected, mainOption, fallbackFps, nativeFps, activity, active: button.classList.contains('active'),
+      textFits: textRect.left >= buttonRect.left && textRect.right <= buttonRect.right && textRect.bottom <= buttonRect.bottom };
+  })()`);
+  if (superExtremeVisual.selected !== '超极致画质' || !superExtremeVisual.mainOption || !superExtremeVisual.active ||
+      !superExtremeVisual.textFits || !superExtremeVisual.fallbackFps.includes('120 FPS') ||
+      !superExtremeVisual.nativeFps.includes('360 FPS') || !superExtremeVisual.activity.includes('回退至 120 FPS') ||
+      lastPresetPayload?.preset !== '超极致画质' || lastPresetPayload?.launch !== false) {
+    throw new Error(`Super extreme preset UI mismatch: ${JSON.stringify(superExtremeVisual)}`);
+  }
+  fs.writeFileSync(superExtremeOutput, (await win.webContents.capturePage()).toPNG());
+  win.setSize(1920, 1230);
+  await win.webContents.executeJavaScript(`renderNativeFpsStatus({ ok: true, state: 'official', gameRunning: false, updatePending: false, message: '当前为原始包体。' }); updatePreset('2K 120');`);
+  await new Promise(resolve => setTimeout(resolve, 300));
 
   const highFrameSchedulingVisual = await win.webContents.executeJavaScript(`(() => {
     updatePreset('2K 120');
@@ -729,6 +913,7 @@ app.whenReady().then(async () => {
     cpu0ExclusionVisual,
     customCpu0Visual,
     finalCpu0Visual,
+    superExtremeVisual,
     lastPresetPayload,
     initial,
     recovered,
@@ -739,6 +924,7 @@ app.whenReady().then(async () => {
     historyVisual,
     performanceOutput,
     schedulingOutput,
+    superExtremeOutput,
     output,
     packageOutput,
     supportOutput,

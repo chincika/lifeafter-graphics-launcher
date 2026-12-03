@@ -417,7 +417,7 @@ option { background: var(--color-paper-2);  color:var(--color-ink);}
 .metric-pair small { color: var(--text-muted); font-size: 12px; }
 .metric-pair strong { font-size: 14px; font-weight: 500; }
 
-.quality-tabs { display: grid; grid-template-columns: repeat(4,minmax(0, 1fr)); margin-top: var(--space-md); overflow: hidden; border: 1px solid var(--border); border-radius: 10px; background: var(--color-paper-2);  color:var(--color-ink);}
+.quality-tabs { display: grid; grid-template-columns: repeat(5,minmax(0, 1fr)); margin-top: var(--space-md); overflow: hidden; border: 1px solid var(--border); border-radius: 10px; background: var(--color-paper-2);  color:var(--color-ink);}
 .quality-tabs button { height: 55px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-3xs); border: 0; border-right: 1px solid var(--border); color: var(--text-soft); background: transparent; cursor: pointer; }
 .quality-tabs button:last-child { border-right: 0; }
 .quality-tabs button:hover { color: var(--text); background: var(--color-paper-2); }
@@ -1455,7 +1455,7 @@ option { background: var(--color-paper); color: var(--color-ink); }
 .metric-pair > div { min-width: 0; flex: 1; gap: var(--space-2xs); }
 .metric-pair small { font-size: 12px; }
 .metric-pair strong { font-size: 13px; color: var(--color-ink-2); font-variant-numeric: tabular-nums; }
-.quality-tabs { grid-template-columns: repeat(4,minmax(0,1fr)); margin-top: var(--space-md); border: 0; border-bottom: 1px solid var(--color-rule); border-radius: 0; background: none; overflow: visible; }
+.quality-tabs { grid-template-columns: repeat(5,minmax(0,1fr)); margin-top: var(--space-md); border: 0; border-bottom: 1px solid var(--color-rule); border-radius: 0; background: none; overflow: visible; }
 .quality-tabs button { height: 44px; flex-direction: row; gap: var(--space-2xs); padding: 0 var(--space-2xs); border: 0; border-bottom: 2px solid transparent; color: var(--color-muted); }
 .quality-tabs button.active { color: var(--color-accent); background: none; border-bottom-color: var(--color-accent); }
 .quality-tabs button:hover { background: var(--color-surface-hover); }

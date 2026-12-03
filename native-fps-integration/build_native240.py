@@ -11,9 +11,9 @@ import sys
 from neox_marshal import Reader, read_module
 
 ROOT = Path(__file__).resolve().parent
-WORKSPACE = ROOT.parent.parent
+WORKSPACE = next((parent for parent in ROOT.parents if (parent / 'current-npk-fps-analysis').is_dir()), ROOT.parent.parent)
 sys.path.insert(0, str(WORKSPACE / 'current-npk-fps-analysis' / 'vendor'))
-sys.path.insert(0, str(WORKSPACE / 'v2.4.0-system-core-fix' / 'fps-unlock-integration'))
+sys.path.insert(0, str(ROOT.parent / 'fps-unlock-integration'))
 import lz4.block
 from build_patches import pad_lz4_to_fixed_size
 
@@ -103,7 +103,10 @@ def patch_function(raw, fragments, *, prefix=None,suffix=None,padding=None):
         raise ValueError('missing RESUME')
     stack=n.fields['stacksize']
     if suffix:
-        expected_tail=bytes.fromhex('73 17 73 18 73 19 73 1a 38 04 12 00')
+        names_of_results = ('quality_names', 'ui_2_level', 'level_2_ui', 'frame_ui_type')
+        locals_ = n.fields['localsplusnames'].value
+        expected_tail = b''.join(bytes((0x73, locals_.index(name))) for name in names_of_results)
+        expected_tail += bytes.fromhex('38 04 12 00')
         if code[-12:]!=expected_tail:
             raise ValueError('UI return contract changed')
         fragment=fragments[suffix]

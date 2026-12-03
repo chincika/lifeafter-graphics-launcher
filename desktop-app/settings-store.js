@@ -16,6 +16,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   trustedDevices: [],
   updateFrequency: 'startup',
   lastUpdateCheckAt: 0,
+  primaryAccount: '',
   processPolicies: DEFAULT_PROCESS_POLICIES
 });
 
@@ -54,6 +55,9 @@ class SettingsStore {
         ? value.updateFrequency
         : DEFAULT_SETTINGS.updateFrequency,
       lastUpdateCheckAt: Math.max(0, Number(value.lastUpdateCheckAt) || 0),
+      primaryAccount: typeof value.primaryAccount === 'string'
+        ? value.primaryAccount.trim().slice(0, 80)
+        : '',
       processPolicies: normalizeProcessPolicies(value.processPolicies),
       trustedDevices: Array.isArray(value.trustedDevices)
         ? value.trustedDevices
