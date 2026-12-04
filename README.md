@@ -2,7 +2,7 @@
 
 一个用于切换《明日之后》PC 端画质配置、帧率解锁、多开游戏并监控实例状态的 Windows 启动器。
 
-[下载 3.0 安装版](https://github.com/chincika/lifeafter-graphics-launcher/releases/latest)
+[下载 3.2.3 安装版](https://github.com/chincika/lifeafter-graphics-launcher/releases/latest)
 
 
 
@@ -14,8 +14,8 @@ GitHub 地址：https://github.com/chincika/lifeafter-graphics-launcher
 ## 免责声明
 - 帧率解锁功能自7.28日2.3.0版本更新推出以来，作者一直用主力账号测试使用，截至2.8.0版本更新，尚未收到来自官方的警告或其他处罚，但仍需指出修改帧率属于对游戏包体的修改，作者不承担因此造成的任何后果，如果担心被处罚，请勿使用。
 ## 主要功能
-- “真”帧率解锁提供 180、240、300 和 360 FPS 游戏内选项。安装版启用四档后，游戏更新完成后的首次启动会按当前包体重新适配。支持本机 12 月 3 日发烧版；帧率函数或数据表超出兼容范围时会暂停写入。详见[自动适配说明](native-fps-integration/AUTO-ADAPTATION.zh-CN.md)。
-- 游戏更新后如因遗留的新增帧率选择而无法启动，可退出游戏和更新器，在帧率解锁页面使用“修复更新后黑屏”；检查通过后会备份画质配置并回退到官方 120 帧。
+- “真”帧率解锁提供 180、240、300 和 360 FPS 游戏内选项。游戏更新后暂停自动写入，请先确认游戏正常启动，再按需手动重新适配；函数、数据表或布局不兼容时会停止写入。详见[适配说明](native-fps-integration/AUTO-ADAPTATION.zh-CN.md)。
+- 高帧解锁后遇到黑屏时，退出游戏和更新器，在帧率解锁页面选择“修复高帧黑屏”。同版本备份与包体校验通过后，启动器会保留修复前状态并恢复官方帧率；无法确认时请使用官方客户端修复游戏文件。
 - 旧版 120 帧接管模式保留在“工具 → 开发者选项”，具有独立的、受包体结构和安全校验限制的适配流程(现已停止更新维护，可能存在未知Bug）；切换到游戏内四档前需要先恢复接管模式。
 - 全新的 Windows 11 Fluent 风格界面，支持 Mica/毛玻璃质感与现代化交互。
 - 自动扫描固定磁盘中的 `LifeAfter` 与 `mrzh` 游戏目录，也支持手动添加任意位置的安装目录。
@@ -43,7 +43,7 @@ GitHub 地址：https://github.com/chincika/lifeafter-graphics-launcher
 
 ## 使用方式
 
-前往[最新正式发行](https://github.com/chincika/lifeafter-graphics-launcher/releases/latest)，下载并运行 `LifeAfterLauncher-Setup-3.0.0.exe`，按提示选择安装目录。旧单文件版已停止维护，请通过 GitHub 下载安装版。首次启动会导入能够识别的旧设置和备份。
+前往[最新正式发行](https://github.com/chincika/lifeafter-graphics-launcher/releases/latest)，下载并运行 `LifeAfterLauncher-Setup-3.2.3.exe`，按提示选择安装目录。旧单文件版已停止维护，请通过 GitHub 下载安装版。首次启动会导入能够识别的旧设置和备份。
 
 ## 编译安装版
 
@@ -60,6 +60,6 @@ npm run installer
 
 ## 版本
 
-当前正式版为 v3.0，安装程序与更新通道使用三段式版本号 `3.0.0`。
+当前正式版为 v3.2.3。
 
 完整更新内容见 [CHANGELOG.md](CHANGELOG.md)。

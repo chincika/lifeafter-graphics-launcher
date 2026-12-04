@@ -1501,7 +1501,7 @@ function syncNativeFpsActionAvailability() {
   const state = nativeFpsStatus?.state;
   const stopped = nativeFpsStatus && !nativeFpsStatus.gameRunning && !nativeFpsStatus.updatePending;
   const canFollow = state === 'native' && nativeFpsStatus?.followAvailable === true;
-  $('#applyNativeFps').textContent = canFollow ? '开启更新后自动适配' : '启用 / 重新适配';
+  $('#applyNativeFps').textContent = canFollow ? '开启游戏更新提醒' : '启用 / 重新适配';
   $('#applyNativeFps').disabled = busy || nativeFpsStatusLoading || !stopped ||
     (!canFollow && !['official', 'prototype'].includes(state)) || nativeFpsStatus?.applyAvailable === false;
   $('#restoreNativeFps').disabled = busy || nativeFpsStatusLoading || !stopped ||
@@ -1522,7 +1522,7 @@ function renderNativeFpsStatus(status) {
     badge.querySelector('b').textContent = '当前包体不可用';
     panel.querySelector('strong').textContent = '无法启用游戏内档位';
     panel.querySelector('p').textContent = status?.error || '请选择兼容的游戏目录。';
-    $('#nativeFpsBackupPath').textContent = '备份保存在游戏目录的“帧率解锁备份”文件夹。';
+    $('#nativeFpsBackupPath').textContent = '备份路径以当前安装模式为准。';
   } else {
     const state = nativeFpsStatus.state;
     const labels = { official: '可启用', prototype: '检测到实验版', native: '四档已启用', partial: '需要恢复', legacy: '请先恢复接管模式' };
@@ -1532,7 +1532,7 @@ function renderNativeFpsStatus(status) {
     panel.querySelector('strong').textContent = nativeFpsStatus.updatePending ? '请先处理游戏更新' : (labels[state] || '状态未知');
     panel.querySelector('p').textContent = nativeFpsStatus.gameRunning
       ? '请先退出游戏和官方启动器，再安装或恢复。' : nativeFpsStatus.message;
-    $('#nativeFpsBackupPath').textContent = nativeFpsStatus.backupDirectory || '游戏目录内的“帧率解锁备份”文件夹';
+    $('#nativeFpsBackupPath').textContent = nativeFpsStatus.backupDirectory || '备份路径以当前安装模式为准。';
   }
   syncNativeFpsActionAvailability();
   updatePreset($('#presetSelect').value);
@@ -1564,7 +1564,7 @@ async function applyNativeFps(button, restoring = false) {
   if (busy || !nativeFpsStatus) return;
   if (!restoring && !(await ensureFpsConsent())) return;
   if (!restoring && !(await presentNotices(false, true))) return;
-  if (restoring && !(await confirmDialog('恢复官方帧率', '将先在游戏目录内备份当前包体，再恢复官方帧率；已选的新增档位会切回 120 帧。', '备份并恢复'))) return;
+  if (restoring && !(await confirmDialog('恢复官方帧率', '将先备份当前包体，再恢复官方帧率；已选的新增档位会切回 120 帧。', '备份并恢复'))) return;
   setBusy(true, button);
   setActivity(restoring ? '正在备份并恢复官方帧率…' : '正在检测并适配游戏内四档…', '正在校验游戏文件并备份，请保持启动器开启');
   try {
@@ -1582,14 +1582,14 @@ async function applyNativeFps(button, restoring = false) {
 async function repairNativeFpsStartup(button) {
   if (busy) return;
   setBusy(true, button);
-  setActivity('正在检查更新后的帧率配置…', '如需修复，会先备份画质配置');
+  setActivity('正在修复高帧黑屏…', '将备份当前状态，并在校验通过后恢复官方帧率');
   try {
     const result = await window.launcher.repairNativeFpsStartup();
-    result.ok ? setActivity('启动画质检查完成', result.data.message)
-      : setActivity('无法自动修复启动画质', result.error, 'error');
+    result.ok ? setActivity('黑屏修复检查完成', result.data.message)
+      : setActivity('无法自动修复黑屏', result.error, 'error');
     await loadNativeFpsStatus(true);
   } catch (error) {
-    setActivity('无法自动修复启动画质', error?.message || String(error), 'error');
+    setActivity('无法自动修复黑屏', error?.message || String(error), 'error');
   } finally { setBusy(false, button); }
 }
 

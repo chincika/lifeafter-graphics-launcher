@@ -34,6 +34,11 @@ frame = self.user_settings['quality'].get('frame')
 if frame in (7, 8, 9, 10):
     return (240, 180, 300, 360)[frame - 7]
 '''),
+    'direct_saved_frame_compact': (('self',), '''
+frame = self.get_normal_frame_rate_index()
+if frame > 6:
+    return (240, 180, 300, 360)[frame - 7]
+'''),
     'native_prediction_v04': (('self', 'fps', 'quality'), '''
 if fps in (180, 240, 300, 360):
     self.enable_frame_prediction(False)

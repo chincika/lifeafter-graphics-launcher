@@ -9,7 +9,7 @@ using System.Threading;
 
 internal sealed partial class NativeFpsTool
 {
-    private const int AdaptiveLegacyFunctions = 4, AdaptiveCurrentFunctions = 5;
+    private const int AdaptiveLegacyFunctions = 4, AdaptiveCurrentFunctions = 5, AdaptiveBrokenCurrentFunctions = 6;
     private const string AdaptiveTableHash = "A6B05CC791E7C27EA0267CF321D9AAA8E08294F15429DE8C79E75359F7E21CD1";
     private static readonly string[,] AdaptiveRawHashes = {
         {"D7A7C7A4DB42C83483C1D5B5D191C5D0D2F21C68E9A1EA7A7FB13175E7BFCCD5", "0512E447D80DEF34A1F5EF5BF92D8F52087989ED3B12BDFA4A64DCBF396D79EB"},
@@ -173,7 +173,9 @@ internal sealed partial class NativeFpsTool
         Dictionary<string, object> root = (Dictionary<string, object>)document;
         if (Convert.ToInt32(root["version"], CultureInfo.InvariantCulture) != 1)
             throw new InvalidDataException("适配契约版本异常。");
-        Dictionary<string, object> modules = (Dictionary<string, object>)root[profile == AdaptiveCurrentFunctions ? "currentModules" : "modules"];
+        string section = profile == AdaptiveCurrentFunctions ? "currentModules" :
+            profile == AdaptiveBrokenCurrentFunctions ? "previousCurrentModules" : "modules";
+        Dictionary<string, object> modules = (Dictionary<string, object>)root[section];
         object[] values = (object[])modules[module];
         List<AdaptiveTemplate> result = new List<AdaptiveTemplate>();
         int overrides = 0;
@@ -197,7 +199,8 @@ internal sealed partial class NativeFpsTool
             result.Add(AdaptiveReadTemplate(item));
         }
         int expectedOverrides = module == "manager" ? (profile == 3 ? 2 : profile == 2 ? 1 : 0) : 0;
-        int expectedCount = profile == AdaptiveCurrentFunctions ? (module == "manager" ? 9 : 4) : (module == "manager" ? 6 : 3);
+        int expectedCount = profile == AdaptiveCurrentFunctions || profile == AdaptiveBrokenCurrentFunctions
+            ? (module == "manager" ? 9 : 4) : (module == "manager" ? 6 : 3);
         if (result.Count != expectedCount || overrides != expectedOverrides) throw new InvalidDataException("适配契约不完整。");
         if (profile == AdaptiveLegacyFunctions && module == "manager")
             result.Add(AdaptiveReadTemplate((Dictionary<string, object>)root["prediction20261106"]));
@@ -227,7 +230,8 @@ internal sealed partial class NativeFpsTool
     {
         return modules.All(x => x.State >= 0) &&
             (modules.Any(x => x.Profile >= AdaptiveLegacyFunctions) || modules[0].Profile == modules[1].Profile) &&
-            (modules[0].Profile == AdaptiveCurrentFunctions) == (modules[1].Profile == AdaptiveCurrentFunctions);
+            (modules[0].Profile == AdaptiveCurrentFunctions || modules[0].Profile == AdaptiveBrokenCurrentFunctions) ==
+            (modules[1].Profile == AdaptiveCurrentFunctions || modules[1].Profile == AdaptiveBrokenCurrentFunctions);
     }
 
     private static bool AdaptiveFunctionMatches(byte[] raw, int start, int size, byte[] reference, int line)
@@ -433,7 +437,16 @@ internal sealed partial class NativeFpsTool
             if (state == "installed")
             {
                 if (current[i].State == 0 && original[i].SequenceEqual(current[i].Slot)) continue;
-                if (current[i].State != 1 || !current[i].Raw.SequenceEqual(stock[i].PatchedRaw)) return null;
+                if (current[i].State != 1) return null;
+                byte[] expected = stock[i].PatchedRaw;
+                if (current[i].Profile == AdaptiveBrokenCurrentFunctions)
+                {
+                    AdaptiveModule old = new AdaptiveModule { Name = stock[i].Name, Raw = stock[i].Raw, State = -1, Profile = -1 };
+                    AdaptiveClassifyFunctions(old, AdaptiveBrokenCurrentFunctions);
+                    if (old.State != 0 || old.PatchedRaw == null) return null;
+                    expected = old.PatchedRaw;
+                }
+                if (!current[i].Raw.SequenceEqual(expected)) return null;
             }
         }
         if (!AdaptiveProfilesMatch(stock)) return null;
@@ -524,6 +537,8 @@ internal sealed partial class NativeFpsTool
             AdaptiveRecovery recovery = AdaptiveFindRecovery(root, files.Lc, modules);
             if (recovery != null && recovery.State == "prepared")
                 return AdaptiveResult(root, "partial", "检测到上次操作中断；可使用同版本事务备份恢复。", null, true);
+            if (modules.Any(x => x.State == 1 && x.Profile == AdaptiveBrokenCurrentFunctions))
+                return AdaptiveResult(root, "partial", recovery == null ? "检测到旧版高帧补丁，未找到与当前包体匹配的恢复备份。" : "检测到可能导致启动黑屏的旧版高帧补丁；请先使用黑屏修复，再启用新版高帧。", null, recovery != null);
             if (known && modules.All(x => x.State == 0))
                 return AdaptiveResult(root, "official", "当前帧率函数与数据表通过兼容性检查；启用时按当前包体生成。", null, false);
             if (!known)
@@ -566,10 +581,10 @@ internal sealed partial class NativeFpsTool
         return matches.Count == 1 && Version.TryParse(matches[0].Groups[1].Value, out version) ? version : null;
     }
 
-    private bool AdaptiveShouldRefresh(string root, Version current)
+    private bool AdaptiveShouldRefresh(string root, Version current, FileStream lc)
     {
         string directory = BackupDirectory(root);
-        if (current == null || !Directory.Exists(directory)) return false;
+        if (!Directory.Exists(directory)) return false;
         Dictionary<string, object> latest = null;
         string latestCreated = null;
         foreach (string candidate in Directory.GetDirectories(directory))
@@ -594,10 +609,15 @@ internal sealed partial class NativeFpsTool
             }
         }
         Version previous;
-        object saved;
-        return latest != null && (string)latest["state"] == "installed" &&
-            latest.TryGetValue("followFromGameVersion", out saved) &&
-            Version.TryParse(saved as string, out previous) && current.CompareTo(previous) > 0;
+        object saved, length, normalized;
+        if (latest == null || (string)latest["state"] != "installed" ||
+            !latest.TryGetValue("followFromGameVersion", out saved)) return false;
+        if (current != null && Version.TryParse(saved as string, out previous) && current.CompareTo(previous) > 0)
+            return true;
+        if (!latest.TryGetValue("length", out length) || Convert.ToInt64(length, CultureInfo.InvariantCulture) != lc.Length ||
+            !latest.TryGetValue("normalized", out normalized)) return true;
+        try { return !String.Equals(AdaptiveNormalizedHash(lc, AdaptiveModules(lc)), normalized as string, StringComparison.Ordinal); }
+        catch (InvalidDataException) { return true; }
     }
 
     internal Dictionary<string, object> RefreshOnLaunch(string input)
@@ -605,7 +625,12 @@ internal sealed partial class NativeFpsTool
         if (IsGameRunning()) return null;
         string root = Resolve(input);
         if (!Directory.Exists(BackupDirectory(root))) return null;
-        return AdaptiveApply(root, true, true);
+        using (AdaptiveFiles files = AdaptiveOpen(root, false, true))
+        {
+            AdaptiveEnsureUpdateFinished(root, files);
+            if (!AdaptiveShouldRefresh(root, AdaptiveGameVersion(files.Version), files.Lc)) return null;
+            return AdaptiveResult(root, "update-review", "检测到游戏更新；为避免启动黑屏，已暂停自动写入帧率补丁。请先确认游戏能够正常启动，再按需手动适配。", null, false);
+        }
     }
 
     private static void AdaptiveCheckNoNewerPart(string root)
@@ -667,6 +692,30 @@ internal sealed partial class NativeFpsTool
     {
         if (new DriveInfo(Path.GetPathRoot(directory)).AvailableFreeSpace < bytes + 64L * 1024 * 1024)
             throw new IOException("游戏目录所在磁盘空间不足，无法创建同版本完整备份。");
+    }
+
+    // The explicit repair button restores a verified installed or interrupted
+    // patch as well as stale settings. Preserve both recovery points.
+    internal Dictionary<string, object> RepairStartup(string input)
+    {
+        string root = Resolve(input);
+        EnsureStopped();
+        Dictionary<string, object> status;
+        try { status = Status(root); }
+        catch (InvalidDataException) { return RepairStartupConfig(root); }
+        string state = Convert.ToString(status["state"], CultureInfo.InvariantCulture);
+        if (state == "official") return RepairStartupConfig(root);
+        if (state == "native" || state == "partial" || state == "prototype")
+        {
+            object available;
+            if (status.TryGetValue("restoreAvailable", out available) && !Convert.ToBoolean(available, CultureInfo.InvariantCulture))
+                throw new InvalidDataException("未找到与当前游戏包完全匹配的恢复备份；请使用官方客户端修复游戏文件，启动器没有修改包体或配置。");
+            Dictionary<string, object> restored = Restore(root, true);
+            restored["message"] = "黑屏修复已恢复同版本官方帧率模块；高帧率解锁和更新后自动适配已停用。" +
+                "恢复前的包体和已有还原点均已保留。" + (string)restored["message"];
+            return restored;
+        }
+        throw new InvalidDataException("当前帧率状态无法安全自动恢复，请先恢复对应的旧版接管模式或使用官方客户端修复游戏文件。");
     }
 
     // Recover only the outdated saved selection. No archive is modified and
@@ -739,7 +788,7 @@ internal sealed partial class NativeFpsTool
                 using (AdaptiveFiles files = AdaptiveOpen(root, true))
                 {
                     Version gameVersion = followUpdates ? AdaptiveGameVersion(files.Version) : null;
-                    if (updateOnly && !AdaptiveShouldRefresh(root, gameVersion)) return null;
+                    if (updateOnly && !AdaptiveShouldRefresh(root, gameVersion, files.Lc)) return null;
                     AdaptiveEnsureUpdateFinished(root, files);
                     AdaptiveVerifyTable(files);
                     AdaptiveModule[] modules = AdaptiveModules(files.Lc);
@@ -761,7 +810,7 @@ internal sealed partial class NativeFpsTool
                             var journal = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(path, Encoding.UTF8));
                             journal["followFromGameVersion"] = gameVersion.ToString();
                             SaveJournal(path, journal);
-                            message = "已开启游戏更新后的启动前自动适配。";
+                            message = "已开启游戏更新提醒；更新后不会自动写入帧率补丁。";
                         }
                         return AdaptiveResult(root, "native", message, null, existing != null);
                     }
@@ -838,7 +887,7 @@ internal sealed partial class NativeFpsTool
         }
     }
 
-    private Dictionary<string, object> AdaptiveRestore(string root)
+    private Dictionary<string, object> AdaptiveRestore(string root, bool preserveBackups = false)
     {
         using (Mutex mutex = new Mutex(false, "Local\\Native240OptionV03-" + Hash(Encoding.UTF8.GetBytes(root.ToUpperInvariant())).Substring(0, 20)))
         {
@@ -888,7 +937,7 @@ internal sealed partial class NativeFpsTool
                             throw new IOException("恢复后整包校验失败。");
                         journal["state"] = "restored"; SaveJournal(Path.Combine(dir, "adaptive-journal.json"), journal);
                         var result = AdaptiveResult(root, "official", "已恢复同版本原始帧率模块。" + (config != null ? "新增帧率选择已回退到 120 帧。" : ""), dir, false);
-                        result["message"] = (string)result["message"] + BackupRetention.AfterNativeCommit(root, dir);
+                        if (!preserveBackups) result["message"] = (string)result["message"] + BackupRetention.AfterNativeCommit(root, dir);
                         return result;
                     }
                     catch

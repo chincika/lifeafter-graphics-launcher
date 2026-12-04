@@ -82,7 +82,7 @@
       </nav>
       <div class="sidebar-foot">
         <button class="icon-button" id="aboutButton" aria-label="关于"><svg aria-hidden="true"><use href="#i-info"/></svg></button>
-        <span id="sidebarVersion">v3.0</span>
+        <span id="sidebarVersion">v2.8.1</span>
       </div>
     </aside>
 
@@ -356,25 +356,25 @@
                 <div><i>2</i><span><b>进入显示设置</b><small>在帧数设置中选择所需档位；使用 120 帧预设启动时会保留高帧选择。</small></span></div>
                 <div><i>3</i><span><b>按需恢复</b><small>原有 120 帧及其他官方档位仍可使用。</small></span></div>
               </div>
-              <div class="fps-route-note"><svg aria-hidden="true"><use href="#i-info"/></svg><span>安装版启用四档后，从启动器启动游戏时会检查新版包体并按需重新适配。帧率函数或数据表不兼容时会暂停写入。</span></div>
+              <div class="fps-route-note"><svg aria-hidden="true"><use href="#i-info"/></svg><span>游戏更新后不会自动写入帧率补丁；请先确认游戏可正常启动，再按需手动适配。黑屏时可一键恢复官方帧率。</span></div>
             </section>
           </div>
           <aside class="glass-card panel fps-package-card native-fps-package">
             <div class="fps-section-head"><div><h2>状态与恢复</h2></div><button class="fps-refresh" id="refreshNativeFps" aria-label="刷新游戏内帧率状态"><svg aria-hidden="true"><use href="#i-refresh"/></svg></button></div>
             <div class="fps-package-state" id="nativeFpsState"><span><svg aria-hidden="true"><use href="#i-shield"/></svg></span><div><strong>正在识别包体</strong><p>验证游戏版本和文件完整性</p></div></div>
             <div class="fps-details native-fps-details">
-              <div><span>自动适配</span><b>已审查的帧率模块</b></div>
+              <div><span>更新处理</span><b>手动检查后适配</b></div>
               <div><span>原有档位</span><b class="ok">保留</b></div>
-              <div><span>备份位置</span><b>游戏目录内</b></div>
+              <div><span>备份位置</span><b>按游戏目录区分</b></div>
               <div><span>写入保护</span><b class="ok">备份及校验</b></div>
             </div>
             <div class="fps-actions">
               <button class="button primary accent-button" id="applyNativeFps" disabled>启用 / 重新适配</button>
               <button class="button secondary standard-button" id="restoreNativeFps" disabled>恢复官方帧率</button>
-              <button class="button secondary standard-button" id="repairNativeFpsStartup">修复更新后黑屏</button>
-              <button class="button ghost quiet-button" id="openNativeFpsBackups"><svg aria-hidden="true"><use href="#i-folder"/></svg>打开游戏目录内的备份</button>
+              <button class="button secondary standard-button" id="repairNativeFpsStartup">修复高帧黑屏</button>
+              <button class="button ghost quiet-button" id="openNativeFpsBackups"><svg aria-hidden="true"><use href="#i-folder"/></svg>打开备份文件夹</button>
             </div>
-            <p class="fps-micro" id="nativeFpsBackupPath">备份保存在游戏目录的“帧率解锁备份”文件夹。</p>
+            <p class="fps-micro" id="nativeFpsBackupPath">备份路径以当前安装模式为准。</p>
           </aside>
         </div>
       </section>
@@ -665,7 +665,7 @@
               <p>所有配置与实例数据都只在本机处理。局域网副屏仅提供经过设备配对的只读状态。</p>
               <div class="about-line"><span>界面引擎</span><b>Electron · Fluent UI</b></div>
               <div class="about-line"><span>本地后台</span><b>C# · .NET Framework</b></div>
-              <div class="about-line"><span>版本</span><b id="aboutVersion">v3.0 安装版</b></div>
+              <div class="about-line"><span>版本</span><b id="aboutVersion">v2.8.1 自动适配版</b></div>
             </div>
             <section class="support-card">
               <div class="support-head">

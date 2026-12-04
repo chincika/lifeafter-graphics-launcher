@@ -319,10 +319,10 @@ internal sealed partial class NativeFpsTool
         }
         catch {f.Dispose();throw;}
     }
-    internal Dictionary<string,object> Restore(string input)
+    internal Dictionary<string,object> Restore(string input, bool preserveBackups = false)
     {
         string root=Resolve(input);EnsureStopped();
-        if(!FixedCompatible(root)) return AdaptiveRestore(root);
+        if(!FixedCompatible(root)) return AdaptiveRestore(root, preserveBackups);
         using(Mutex mutex=new Mutex(false,"Local\\Native240OptionV03-"+Hash(Encoding.UTF8.GetBytes(root.ToUpperInvariant())).Substring(0,20)))
         {
             if(!mutex.WaitOne(0))throw new IOException("另一个工具正在操作此包体。");
@@ -356,7 +356,7 @@ internal sealed partial class NativeFpsTool
                             {"before",beforeHashes}, {"createdUtc",DateTime.UtcNow.ToString("O")}
                         });
                         var result = Result(root,"official","已恢复原始包体。"+(config!=null?"新增帧率档位已恢复到原有 120 档。":""),dir);
-                        result["message"] = (string)result["message"] + BackupRetention.AfterNativeCommit(root, dir);
+                        if (!preserveBackups) result["message"] = (string)result["message"] + BackupRetention.AfterNativeCommit(root, dir);
                         return result;
                     }
                     catch

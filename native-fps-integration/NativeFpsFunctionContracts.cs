@@ -182,19 +182,23 @@ internal sealed partial class NativeFpsTool
     }
 
     private static byte[] AdaptiveBuildFunctions(byte[] raw, List<AdaptiveFunctionRecord> records,
-        Dictionary<string, AdaptiveTemplate> matches)
+        Dictionary<string, AdaptiveTemplate> matches, bool legacyLayout)
     {
-        // Keep each reviewed patch's fixed-size representation where possible.
-        // Pool padding within the module so a shortened function can still fit.
+        // Function boundaries are part of the runtime layout. Never borrow
+        // padding from another function when creating a new patch. The old
+        // layout is reconstructed only to verify a recovery transaction.
         int available = 0;
         var edited = records.Where(r => matches.ContainsKey(r.Name) && matches[r.Name].Edited).ToArray();
-        foreach (AdaptiveFunctionRecord record in edited)
+        if (legacyLayout)
         {
-            AdaptiveTemplate template = matches[record.Name];
-            int padding = checked((int)AdaptiveUInt(template.Patched, template.PatchedPadding + 1));
-            available = checked(available + record.Length - template.Patched.Length + padding);
+            foreach (AdaptiveFunctionRecord record in edited)
+            {
+                AdaptiveTemplate template = matches[record.Name];
+                int padding = checked((int)AdaptiveUInt(template.Patched, template.PatchedPadding + 1));
+                available = checked(available + record.Length - template.Patched.Length + padding);
+            }
+            if (available < 0) throw new InvalidDataException("旧版帧率函数容量异常。");
         }
-        if (available < 0) throw new InvalidDataException("新版帧率函数容量不足，无法生成等长模块。");
         using (MemoryStream result = new MemoryStream(raw.Length))
         {
             result.Write(raw, 0, records[0].Start - 4);
@@ -209,9 +213,11 @@ internal sealed partial class NativeFpsTool
                 int pad = template.PatchedPadding + 1;
                 int oldPadding = checked((int)AdaptiveUInt(template.Patched, pad));
                 int minimum = template.Patched.Length - oldPadding;
-                int padding = record == edited[edited.Length - 1] ? available
-                    : Math.Min(available, Math.Max(0, record.Length - minimum));
-                available -= padding;
+                int padding = legacyLayout
+                    ? (record == edited[edited.Length - 1] ? available : Math.Min(available, Math.Max(0, record.Length - minimum)))
+                    : record.Length - minimum;
+                if (padding < 0) throw new InvalidDataException("新版帧率函数容量不足，无法保持原始函数位置。");
+                if (legacyLayout) available -= padding;
                 byte[] output = new byte[minimum + padding];
                 Buffer.BlockCopy(template.Patched, 0, output, 0, pad);
                 Buffer.BlockCopy(BitConverter.GetBytes(padding), 0, output, pad, 4);
@@ -227,13 +233,13 @@ internal sealed partial class NativeFpsTool
         }
     }
 
-    private static void AdaptiveClassifyFunctions(AdaptiveModule module)
+    private static void AdaptiveClassifyFunctions(AdaptiveModule module, int onlyProfile = -1)
     {
         List<AdaptiveFunctionRecord> records;
         try { records = AdaptiveReadFunctions(module); }
         catch (InvalidDataException) { return; }
         var byName = records.ToLookup(r => r.Name, StringComparer.Ordinal);
-        foreach (int profile in new[] { AdaptiveCurrentFunctions, AdaptiveLegacyFunctions })
+        foreach (int profile in onlyProfile >= 0 ? new[] { onlyProfile } : new[] { AdaptiveCurrentFunctions, AdaptiveBrokenCurrentFunctions, AdaptiveLegacyFunctions })
         {
             var groups = AdaptiveTemplates(module.Name, profile).ToLookup(t => t.Name, StringComparer.Ordinal);
             foreach (int state in new[] { 0, 1 })
@@ -250,7 +256,7 @@ internal sealed partial class NativeFpsTool
                     matches.Add(group.Key, candidates[0]);
                 }
                 if (matches.Count != groups.Count) continue;
-                module.PatchedRaw = state == 0 ? AdaptiveBuildFunctions(module.Raw, records, matches) : module.Raw;
+                module.PatchedRaw = state == 0 ? AdaptiveBuildFunctions(module.Raw, records, matches, profile == AdaptiveBrokenCurrentFunctions) : module.Raw;
                 module.Profile = profile;
                 module.State = state;
                 return;

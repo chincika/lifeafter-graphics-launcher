@@ -2,7 +2,7 @@
   "assets": [
     {
       "name": "app.js",
-      "sha256": "A65047F825E2B5709DBAC3BD183197DB62ACC10A89C39765A9E14BA57B9CD385"
+      "sha256": "C96C4DE26CD450F507B687D8AA75086D33CB9CC3F5308561CDB5190530BACB2B"
     },
     {
       "name": "assets/app-icon.png",
@@ -42,7 +42,7 @@
     },
     {
       "name": "index.html",
-      "sha256": "BBB55A5CC3161A6138A409BC553DA1DA111DD2B0DEE3483D6447E478BCDA5BC7"
+      "sha256": "FE8EAA07E60841BE221BA56BC701E6E682D5C8472B0F2750559B18AADFC9777E"
     },
     {
       "name": "installed.css",

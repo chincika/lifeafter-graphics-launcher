@@ -272,7 +272,7 @@ ipcMain.handle('launcher:restore-native-fps', async () => {
 let nativeRepairCalls = 0;
 ipcMain.handle('launcher:repair-native-fps-startup', async () => {
   nativeRepairCalls += 1;
-  return { ok: true, data: { message: '已备份并恢复启动画质。' } };
+  return { ok: true, data: { message: '已备份并恢复官方帧率。' } };
 });
 ipcMain.handle('launcher:open-native-fps-backups', async () => ({ ok: true }));
 ipcMain.handle('launcher:save-fps-target', async () => ({ ok: true }));
@@ -774,7 +774,7 @@ app.whenReady().then(async () => {
     await repairNativeFpsStartup(document.querySelector('#repairNativeFpsStartup'));
     return { availableWhenUnknown, activity: document.querySelector('#activityMessage').textContent };
   })()`);
-  if (!recoveryFlow.availableWhenUnknown || nativeRepairCalls !== 1 || !recoveryFlow.activity.includes('启动画质检查完成')) {
+  if (!recoveryFlow.availableWhenUnknown || nativeRepairCalls !== 1 || !recoveryFlow.activity.includes('黑屏修复检查完成')) {
     throw new Error(`Native FPS startup recovery UI mismatch: ${JSON.stringify(recoveryFlow)}`);
   }
 

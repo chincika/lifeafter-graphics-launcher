@@ -120,7 +120,10 @@ def main():
         quality.write_text('{"frame":7,"other":{"frame":7}}',encoding='utf-8')
         applied=call(exe,root,'apply'); assert applied['state']=='native' and digest(lc)!=EXPECTED
         assert digest(Path(applied['backup'])/'script.py314.lc.npk.before')==EXPECTED
-        assert '已安装' in call(exe,root,'repair-startup',False) and json.loads(quality.read_text())['frame']==7
+        repaired = call(exe,root,'repair-startup')
+        assert repaired['state']=='official' and digest(lc)==EXPECTED and json.loads(quality.read_text())['frame']==4
+        quality.write_text('{"frame":7,"other":{"frame":7}}',encoding='utf-8')
+        applied=call(exe,root,'apply'); assert applied['state']=='native' and digest(lc)!=EXPECTED
         journal_path=Path(applied['backup'])/'adaptive-journal.json'
         journal=json.loads(journal_path.read_text(encoding='utf-8')); journal['state']='prepared'
         journal_path.write_text(json.dumps(journal),encoding='utf-8')

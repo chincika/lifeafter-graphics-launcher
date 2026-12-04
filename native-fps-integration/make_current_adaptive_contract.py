@@ -2,6 +2,7 @@
 
 import argparse
 import base64
+import copy
 import json
 from pathlib import Path
 
@@ -13,7 +14,7 @@ MODULES = {
     'manager': {
         'edits': {
             'SettingManager.init_preset_render_qualities': {'prefix': 'initialize_mapping_v04'},
-            'SettingManager.get_default_frame': {'prefix': 'direct_saved_frame_v04'},
+            'SettingManager.get_default_frame': {'prefix': 'direct_saved_frame_compact'},
         },
         'checks': ['SettingManager.get_normal_frame_rate_index', 'SettingManager.is_in_casual_frame_scene',
                    'SettingManager.get_casual_frame_setting'],
@@ -58,12 +59,17 @@ def build_module(kind, path, fragments):
         pos, size = matches[0]
         original = raw[pos+4:pos+4+size]
         options = rules['edits'].get(name)
-        patched = patch_function(original, fragments, padding=0, **options) if options else original
+        if options:
+            minimum = patch_function(original, fragments, **options)
+            room = len(original) - len(minimum)
+            if room < 5:
+                raise ValueError('Function cannot retain its original size: ' + name)
+            patched = patch_function(original, fragments, padding=room - 5, **options)
+            if len(patched) != len(original):
+                raise ValueError('Function record size changed: ' + name)
+        else:
+            patched = original
         output.append(template(name, original, patched))
-    available = sum(len(base64.b64decode(entry['original'])) - len(base64.b64decode(entry['patched']))
-                    for entry in output)
-    if available < 0:
-        raise ValueError('Insufficient capacity in ' + expected)
     return output
 
 
@@ -76,6 +82,8 @@ def main():
     args = parser.parse_args()
     contract = json.loads(args.baseline.read_text(encoding='utf-8'))
     fragments = compile_fragments()
+    if 'previousCurrentModules' not in contract:
+        contract['previousCurrentModules'] = copy.deepcopy(contract['currentModules'])
     contract['currentModules'] = {module: build_module(module, getattr(args, module), fragments)
                                   for module in MODULES}
     args.output.write_text(json.dumps(contract, ensure_ascii=False, separators=(',', ':')) + '\n', encoding='utf-8')

@@ -559,7 +559,7 @@ internal static class LifeAfterPresetLauncher
                     result = tool.Apply(root, true, followUpdates);
                 }
                 else if (args[0].Equals("--native-fps-restore", StringComparison.OrdinalIgnoreCase)) result = tool.Restore(root);
-                else if (args[0].Equals("--native-fps-repair-startup", StringComparison.OrdinalIgnoreCase)) result = tool.RepairStartupConfig(root);
+                else if (args[0].Equals("--native-fps-repair-startup", StringComparison.OrdinalIgnoreCase)) result = tool.RepairStartup(root);
                 else result = tool.Status(root);
                 Console.WriteLine(NativeFpsTool.Json.Serialize(result));
             }
@@ -920,12 +920,17 @@ internal static class LifeAfterPresetLauncher
         bool isSuperExtreme = preset == SuperExtremePreset;
         PresetData target = BuildPreset(preset);
         string fpsUpdateMessage = null;
+        bool fpsUpdateNeedsReview = false;
         if (launch && autoNativeFps && HasFpsConsent())
         {
             try
             {
                 Dictionary<string, object> refreshed = new NativeFpsTool().RefreshOnLaunch(gameRoot);
-                if (refreshed != null) fpsUpdateMessage = Convert.ToString(refreshed["message"], CultureInfo.InvariantCulture);
+                if (refreshed != null)
+                {
+                    fpsUpdateMessage = Convert.ToString(refreshed["message"], CultureInfo.InvariantCulture);
+                    fpsUpdateNeedsReview = Convert.ToString(refreshed["state"], CultureInfo.InvariantCulture) == "update-review";
+                }
             }
             catch (InvalidDataException ex) { fpsUpdateMessage = "帧率自动适配暂停：" + ex.Message; }
             catch (IOException ex) { fpsUpdateMessage = "帧率自动适配暂停：" + ex.Message; }
@@ -965,6 +970,8 @@ internal static class LifeAfterPresetLauncher
             if (nativeStatus != null)
             {
                 string nativeState = Convert.ToString(nativeStatus["state"], CultureInfo.InvariantCulture);
+                if (fpsUpdateNeedsReview && nativeState != "official" && nativeState != "startup-repaired")
+                    throw new InvalidDataException("游戏更新后仍检测到帧率修改；为避免黑屏，请先使用“修复高帧黑屏”恢复官方帧率，再启动游戏。");
                 if (nativeState == "partial")
                     throw new InvalidDataException("检测到帧率包体操作未完成，请先使用同版本备份恢复后再启动游戏。");
                 if (isSuperExtreme && nativeState == "native" &&
@@ -976,6 +983,8 @@ internal static class LifeAfterPresetLauncher
                     data = new PresetData(data.Pc, SetRawNumber(data.Quality, "frame", Int32.Parse(currentFrame, CultureInfo.InvariantCulture)));
                 }
             }
+            else if (fpsUpdateNeedsReview)
+                throw new InvalidDataException("无法确认更新后的帧率状态；为避免黑屏，请先使用“修复高帧黑屏”或官方客户端修复游戏文件。");
         }
         string pcBackup;
         string qualityBackup;
