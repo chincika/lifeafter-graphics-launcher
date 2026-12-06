@@ -15,6 +15,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   lanPort: 17666,
   trustedDevices: [],
   updateFrequency: 'startup',
+  updateSource: 'auto',
   lastUpdateCheckAt: 0,
   primaryAccount: '',
   processPolicies: DEFAULT_PROCESS_POLICIES
@@ -54,6 +55,9 @@ class SettingsStore {
       updateFrequency: ['startup', 'daily', 'weekly', 'monthly'].includes(value.updateFrequency)
         ? value.updateFrequency
         : DEFAULT_SETTINGS.updateFrequency,
+      updateSource: ['auto', 'github', 'gitee'].includes(value.updateSource)
+        ? value.updateSource
+        : DEFAULT_SETTINGS.updateSource,
       lastUpdateCheckAt: Math.max(0, Number(value.lastUpdateCheckAt) || 0),
       primaryAccount: typeof value.primaryAccount === 'string'
         ? value.primaryAccount.trim().slice(0, 80)

@@ -73,12 +73,15 @@ function testSettingsPersistence() {
     assert.equal(settings.get().performanceMode, true);
     assert.equal(settings.get().historyEnabled, true);
     assert.equal(settings.get().updateFrequency, 'startup');
+    assert.equal(settings.get().updateSource, 'auto');
     settings.update({ performanceMode: false });
-    settings.update({ historyEnabled: false, updateFrequency: 'monthly' });
+    settings.update({ historyEnabled: false, updateFrequency: 'monthly', updateSource: 'gitee' });
     const reloaded = new SettingsStore(filePath).get();
     assert.equal(reloaded.performanceMode, false);
     assert.equal(reloaded.historyEnabled, false);
     assert.equal(reloaded.updateFrequency, 'monthly');
+    assert.equal(reloaded.updateSource, 'gitee');
+    assert.equal(settings.update({ updateSource: 'unsupported' }).updateSource, 'auto');
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true });
   }

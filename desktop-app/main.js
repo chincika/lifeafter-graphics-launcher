@@ -286,6 +286,7 @@ function publicUpdateState() {
       error: ''
     }),
     frequency: settings.updateFrequency || 'startup',
+    updateSource: settings.updateSource || 'auto',
     ...(installKind() === 'installed' ? installedUpdateConsent.publicState() : { awaitingConsent: false }),
     mandatory: Boolean(requiredSecurityUpdate()),
     securityBuild: effectiveSecurityBuild(),
@@ -355,13 +356,14 @@ async function checkForUpdates({ manual = false, mandatory = false } = {}) {
   if (updateInstallationScheduled) return { ok: true, scheduled: true, data: publicUpdateState() };
   if (updateCheckInFlight) return updateCheckInFlight;
   updateCheckInFlight = (async () => {
-    let checked = await updateService.check({ allowSameVersion: mandatory && Boolean(requiredSecurityUpdate()) });
+    const source = settingsStore.get().updateSource;
+    let checked = await updateService.check({ allowSameVersion: mandatory && Boolean(requiredSecurityUpdate()), source });
     if (startupNoticeCheck) await startupNoticeCheck;
     const required = requiredSecurityUpdate();
     // The signed policy can arrive after the parallel ordinary release request.
     if (required && checked.ok && !checked.updateAvailable &&
         String(checked.release?.tag_name || '').replace(/^v/i, '') === app.getVersion()) {
-      checked = await updateService.check({ allowSameVersion: true });
+      checked = await updateService.check({ allowSameVersion: true, source });
     }
     if (required && checked.ok && (!checked.updateAvailable || require('./update-service').isNewerVersion(required.minimumVersion, String(checked.release.tag_name).replace(/^v/i, '')))) {
       updateService.updateState({ phase: 'error', message: '必须安装安全更新；发行文件尚不可用，请稍后重试', error: '' });
@@ -1164,6 +1166,21 @@ ipcMain.handle('launcher:set-update-frequency', (_event, frequency) => {
   return { ok: true, data: publicUpdateState() };
 });
 
+ipcMain.handle('launcher:set-update-source', (_event, source) => {
+  const value = String(source || '');
+  if (!['auto', 'github', 'gitee'].includes(value)) return { ok: false, error: '不支持的更新源。' };
+  if (updateCheckInFlight || updateConsentInFlight || updateInstallationScheduled ||
+      ['checking', 'downloading', 'installing'].includes(updateService?.publicState().phase)) {
+    return { ok: false, error: '更新正在进行，请稍后切换更新源。' };
+  }
+  settingsStore.update({ updateSource: value });
+  installedUpdateConsent.clear();
+  updateService.updateState({ phase: 'idle', latestVersion: '', releaseUrl: '', releaseNotes: '',
+    progress: 0, message: '尚未检查更新', error: '', activeSource: '' });
+  broadcastUpdateState();
+  return { ok: true, data: publicUpdateState() };
+});
+
 ipcMain.handle('launcher:check-for-updates', () =>
   checkForUpdates({ manual: true }));
 ipcMain.handle('launcher:confirm-installed-update', () => confirmInstalledUpdate());
@@ -1310,6 +1327,7 @@ app.whenReady().then(async () => {
     currentVersion: app.getVersion(),
     installKind: installKind(),
     repo: 'chincika/lifeafter-graphics-launcher',
+    giteeRepo: 'byssfz04/lifeafter-graphics-launcher',
     dataDir: app.getPath('userData'),
     fetchImpl: updateFetch,
     onStateChanged: broadcastUpdateState

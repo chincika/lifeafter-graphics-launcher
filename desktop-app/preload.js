@@ -45,6 +45,7 @@ contextBridge.exposeInMainWorld('launcher', {
   getUpdateState: () => ipcRenderer.invoke('launcher:get-update-state'),
   setUpdateFrequency: (frequency) =>
     ipcRenderer.invoke('launcher:set-update-frequency', frequency),
+  setUpdateSource: (source) => ipcRenderer.invoke('launcher:set-update-source', source),
   checkForUpdates: () => ipcRenderer.invoke('launcher:check-for-updates'),
   confirmInstalledUpdate: () => ipcRenderer.invoke('launcher:confirm-installed-update'),
   postponeInstalledUpdate: () => ipcRenderer.invoke('launcher:postpone-installed-update'),

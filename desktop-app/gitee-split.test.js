@@ -1,0 +1,22 @@
+'use strict';
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { splitInstaller } = require('../release-operations/split-installer.cjs');
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lifeafter-gitee-split-'));
+const source = path.join(root, 'LifeAfterLauncher-Setup-3.2.5.exe');
+const content = Buffer.from('fixture of an installer spanning three chunks');
+const digest = crypto.createHash('sha256').update(content).digest('hex').toUpperCase();
+fs.writeFileSync(source, content);
+const result = splitInstaller(source, path.join(root, 'parts'), 16);
+assert.deepEqual(result.parts.map(item => item.size), [16, 16, content.length - 32]);
+assert.equal(result.sha256, digest);
+assert.equal(result.size, content.length);
+assert.deepEqual(Buffer.concat(result.parts.map(item => fs.readFileSync(path.join(root, 'parts', item.name)))), content);
+assert.equal(fs.readFileSync(result.checksums, 'utf8'), `${digest}  ${path.basename(source)}\n`);
+assert.throws(() => splitInstaller(source, path.join(root, 'parts'), 16), /不会覆盖/);
+assert.deepEqual(fs.readFileSync(path.join(root, 'parts', result.parts[0].name)), content.subarray(0, 16));
+console.log('Gitee installer split tests passed');

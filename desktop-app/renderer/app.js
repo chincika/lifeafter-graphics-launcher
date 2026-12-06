@@ -401,6 +401,7 @@ function renderUpdateState(state) {
   const busyPhases = new Set(['checking', 'downloading', 'installing']);
   const button = $('#checkForUpdates');
   const frequency = $('#updateFrequency');
+  const source = $('#updateSource');
   const currentVersion = state.currentVersion || '2.8.0';
   $('#aboutVersion').textContent = `v${currentVersion}`;
   $('#sidebarVersion').textContent = `v${currentVersion}`;
@@ -408,6 +409,8 @@ function renderUpdateState(state) {
   $('#updateProgress').style.width = `${Math.max(0, Math.min(100, Number(state.progress) || 0))}%`;
   frequency.value = state.frequency || 'startup';
   frequency.disabled = busyPhases.has(state.phase);
+  source.value = state.updateSource || 'auto';
+  source.disabled = busyPhases.has(state.phase);
   button.disabled = busyPhases.has(state.phase);
   button.classList.toggle('loading', busyPhases.has(state.phase));
   button.lastChild.textContent = state.phase === 'checking'
@@ -422,8 +425,9 @@ function renderUpdateState(state) {
   else if (state.lastCheckedAt) {
     details.push(`上次检查 ${new Date(state.lastCheckedAt).toLocaleString('zh-CN', { hour12: false })}`);
   } else {
-    details.push(state.installKind === 'installed' ? '从 GitHub Release 获取并校验安装包' : '从 GitHub Release 获取并校验便携版');
+    details.push(state.installKind === 'installed' ? '从所选更新源获取并校验安装包' : '从所选更新源获取并校验便携版');
   }
+  if (state.activeSource) details.push(`来源 ${state.activeSource === 'gitee' ? 'Gitee' : 'GitHub'}`);
   if (!state.automaticInstallSupported && state.phase === 'available') {
     details.push('当前运行方式不支持自动安装');
   }
@@ -510,12 +514,28 @@ async function setUpdateFrequency(frequency) {
   }
 }
 
+async function setUpdateSource(source) {
+  try {
+    const result = await window.launcher.setUpdateSource(source);
+    if (!result.ok) {
+      renderUpdateState(updateState);
+      setActivity('无法切换下载源', result.error, 'error');
+      return;
+    }
+    renderUpdateState(result.data);
+    setActivity('下载源已调整', { auto: '自动选择', github: 'GitHub', gitee: 'Gitee' }[source]);
+  } catch (error) {
+    renderUpdateState(updateState);
+    setActivity('无法切换下载源', error?.message || String(error), 'error');
+  }
+}
+
 async function checkForUpdatesNow() {
   renderUpdateState({
     ...(updateState || {}),
     phase: 'checking',
     progress: 0,
-    message: '正在检查 GitHub 最新版本…',
+    message: '正在检查更新…',
     error: ''
   });
   try {
@@ -1960,6 +1980,8 @@ $('#historyEnabled').addEventListener('change', event =>
   updateHistoryRecording(event.currentTarget.checked));
 $('#updateFrequency').addEventListener('change', event =>
   setUpdateFrequency(event.currentTarget.value));
+$('#updateSource').addEventListener('change', event =>
+  setUpdateSource(event.currentTarget.value));
 $('#checkForUpdates').addEventListener('click', checkForUpdatesNow);
 $('#postponeUpdate').addEventListener('click', showUpdateDeclinedWarning);
 $('#returnToUpdate').addEventListener('click', returnToUpdatePrompt);

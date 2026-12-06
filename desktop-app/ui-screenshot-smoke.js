@@ -101,6 +101,7 @@ let lastPresetPayload = null;
 let savedPerformanceMode = true;
 let historyEnabled = true;
 let updateFrequency = 'startup';
+let updateSource = 'auto';
 const updateState = {
   phase: 'current',
     currentVersion: '3.1.0',
@@ -197,11 +198,15 @@ ipcMain.handle('launcher:set-history-enabled', async (_event, enabled) => {
 });
 ipcMain.handle('launcher:get-update-state', async () => ({
   ok: true,
-  data: { ...updateState, frequency: updateFrequency }
+  data: { ...updateState, frequency: updateFrequency, updateSource }
 }));
 ipcMain.handle('launcher:set-update-frequency', async (_event, frequency) => {
   updateFrequency = frequency;
-  return { ok: true, data: { ...updateState, frequency: updateFrequency } };
+  return { ok: true, data: { ...updateState, frequency: updateFrequency, updateSource } };
+});
+ipcMain.handle('launcher:set-update-source', async (_event, source) => {
+  updateSource = source;
+  return { ok: true, data: { ...updateState, frequency: updateFrequency, updateSource } };
 });
 ipcMain.handle('launcher:check-for-updates', async () => ({
   ok: true,
@@ -446,6 +451,38 @@ app.whenReady().then(async () => {
     right.scrollTop = 0; return leftOnly && rightOnly && Math.abs(a.bottom - b.bottom) < 2 && Math.abs(a.top - b.top) < 2;
   })()`);
   if (!messagesScroll) throw Error('Message panels did not scroll independently at equal height');
+  win.setSize(1120, 720);
+  await new Promise(resolve => setTimeout(resolve, 200));
+  const updateSourceLayout = await win.webContents.executeJavaScript(`(() => {
+    const input = document.querySelector('#updateSource'), frequency = document.querySelector('#updateFrequency');
+    const parent = document.querySelector('#updatePanel');
+    const r = input.getBoundingClientRect(), p = parent.getBoundingClientRect();
+    const controls = [frequency, input, document.querySelector('#checkForUpdates'), document.querySelector('#noticeHistory')];
+    const rectangles = controls.map(element => element.getBoundingClientRect());
+    const aligned = rectangles.every(a => rectangles.every(b => Math.abs(a.top - b.top) > 10 || Math.abs(a.bottom - b.bottom) <= 2));
+    const compactRows = Math.abs(rectangles[0].top - rectangles[1].top) <= 2 &&
+      Math.abs(rectangles[2].top - rectangles[3].top) <= 2 && rectangles[2].top >= rectangles[0].bottom;
+    const canvas = document.createElement('canvas'), context = canvas.getContext('2d');
+    context.font = getComputedStyle(input).font;
+    const selectedTextFits = context.measureText(input.selectedOptions[0].textContent).width + 40 <= input.clientWidth;
+    return { label: input.closest('label').textContent.includes('下载源'), value: input.value,
+      options: [...input.options].map(option => option.value), fits: r.left >= p.left && r.right <= p.right && r.width >= 100,
+      scrollFits: parent.scrollWidth <= parent.clientWidth + 1, aligned, compactRows, selectedTextFits };
+  })()`);
+  if (!updateSourceLayout.label || updateSourceLayout.value !== 'auto' || !updateSourceLayout.fits || !updateSourceLayout.scrollFits ||
+      !updateSourceLayout.aligned || !updateSourceLayout.compactRows || !updateSourceLayout.selectedTextFits ||
+      updateSourceLayout.options.join(',') !== 'auto,github,gitee') throw Error(`Update source control mismatch: ${JSON.stringify(updateSourceLayout)}`);
+  if (process.env.LAUNCHER_SOURCE_COMPACT_SCREENSHOT) {
+    win.webContents.invalidate(); await new Promise(resolve => setTimeout(resolve, 100));
+    fs.writeFileSync(path.resolve(process.env.LAUNCHER_SOURCE_COMPACT_SCREENSHOT), (await win.webContents.capturePage()).toPNG());
+  }
+  await win.webContents.executeJavaScript("document.querySelector('#updateSource').value = 'gitee'; document.querySelector('#updateSource').dispatchEvent(new Event('change', {bubbles: true}))");
+  await new Promise(resolve => setTimeout(resolve, 100));
+  if (updateSource !== 'gitee' || !await win.webContents.executeJavaScript("document.querySelector('#updateSource').value === 'gitee'")) throw Error('Update source selection did not persist');
+  await win.webContents.executeJavaScript("document.querySelector('#updateSource').value = 'auto'; document.querySelector('#updateSource').dispatchEvent(new Event('change', {bubbles: true}))");
+  await new Promise(resolve => setTimeout(resolve, 100));
+  win.setSize(1280, 820);
+  await new Promise(resolve => setTimeout(resolve, 150));
   win.webContents.invalidate();
   await new Promise(resolve => setTimeout(resolve, 250));
   fs.writeFileSync(path.resolve(process.env.LAUNCHER_MESSAGES_UI_SCREENSHOT || path.join(__dirname, 'ui-smoke-messages.png')), (await win.webContents.capturePage()).toPNG());

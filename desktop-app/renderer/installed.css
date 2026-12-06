@@ -78,6 +78,11 @@
 .messages-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, .9fr); gap: var(--space-lg); align-items: start; }
 .messages-layout .section-header p { margin: 4px 0 0; color: var(--color-secondary); font-size: 12px; }
 .messages-updates .update-panel { margin-top: 0; }
+.messages-updates .update-frequency { align-self: flex-end; }
+@media (max-width: 1250px) {
+  .messages-updates .update-frequency { flex: 1 1 calc(50% - var(--space-md)); min-width: 0; }
+  .messages-updates #checkForUpdates { margin-left: auto; }
+}
 .release-notes { padding: 0 var(--space-lg) var(--space-lg); }
 .release-notes h3 { font-size: 14px; margin: 0 0 8px; }
 .release-notes p { color: var(--color-secondary); font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }

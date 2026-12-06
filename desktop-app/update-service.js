@@ -3,7 +3,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { Readable } = require('node:stream');
-const { pipeline } = require('node:stream/promises');
 
 const UPDATE_INTERVALS = Object.freeze({
   startup: 0,
@@ -64,6 +63,29 @@ function selectInstallerAsset(release) {
   const version = String(release?.tag_name || '').replace(/^v/i, '');
   if (!parseVersion(version)) return undefined;
   return assets.find(asset => asset?.name === `LifeAfterLauncher-Setup-${version}.exe`);
+}
+
+function selectGiteeInstallerAsset(release) {
+  const version = String(release?.tag_name || '').replace(/^v/i, '');
+  if (!parseVersion(version)) return undefined;
+  const name = `LifeAfterLauncher-Setup-${version}.exe`;
+  const assets = Array.isArray(release?.assets) ? release.assets : [];
+  const single = assets.find(item => item?.name === name && item.browser_download_url);
+  if (single) return { ...single, source: 'gitee' };
+  const prefix = `${name}.part`;
+  const parts = assets.filter(item => String(item?.name || '').startsWith(prefix))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  if (!parts.length || parts.some((item, index) =>
+    item.name !== `${prefix}${String(index + 1).padStart(3, '0')}` || !item.browser_download_url)) return undefined;
+  return { name, source: 'gitee', parts, browser_download_url: parts[0].browser_download_url };
+}
+
+function isGiteeReleaseAsset(url, repo) {
+  try {
+    const value = new URL(url);
+    return value.protocol === 'https:' && value.hostname === 'gitee.com' &&
+      value.pathname.toLowerCase().startsWith(`/${repo.toLowerCase()}/releases/download/`);
+  } catch { return false; }
 }
 
 function digestFromText(text, assetName) {
@@ -133,6 +155,8 @@ class UpdateService {
   constructor(options) {
     this.currentVersion = String(options.currentVersion || '0.0.0');
     this.repo = String(options.repo);
+    this.giteeRepo = String(options.giteeRepo || '');
+    this.source = ['auto', 'github', 'gitee'].includes(options.source) ? options.source : 'github';
     this.installKind = options.installKind === 'installed' ? 'installed' : 'portable';
     this.dataDir = options.dataDir;
     this.fetch = options.fetchImpl || globalThis.fetch;
@@ -161,23 +185,23 @@ class UpdateService {
     return { ...this.state };
   }
 
-  async request(url, responseType = 'json') {
+  async request(url, responseType = 'json', provider = 'github') {
     const response = await this.fetch(url, {
       headers: {
-        Accept: 'application/vnd.github+json',
+        Accept: provider === 'gitee' ? 'application/json' : 'application/vnd.github+json',
         'User-Agent': `lifeafter-graphics-launcher/${this.currentVersion}`,
-        'X-GitHub-Api-Version': '2022-11-28'
+        ...(provider === 'github' ? { 'X-GitHub-Api-Version': '2022-11-28' } : {})
       },
       redirect: 'follow',
       signal: AbortSignal.timeout(10000)
     });
     if (!response.ok) {
-      throw new Error(`GitHub 请求失败：HTTP ${response.status}`);
+      throw new Error(`${provider === 'gitee' ? 'Gitee' : 'GitHub'} 请求失败：HTTP ${response.status}`);
     }
     return responseType === 'text' ? response.text() : response.json();
   }
 
-  async expectedDigest(release, asset) {
+  async expectedDigest(release, asset, provider = 'github') {
     const direct = String(asset?.digest || '').match(/^sha256:([a-f0-9]{64})$/i);
     if (direct) return direct[1].toUpperCase();
     const assets = Array.isArray(release?.assets) ? release.assets : [];
@@ -186,28 +210,28 @@ class UpdateService {
       String(item?.name || '').toLocaleLowerCase('en-US') ===
         `${String(asset.name).toLocaleLowerCase('en-US')}.sha256`);
     if (!checksum?.browser_download_url) return '';
-    const text = await this.request(checksum.browser_download_url, 'text');
+    const text = await this.request(checksum.browser_download_url, 'text', provider);
     return digestFromText(text, asset.name);
   }
 
-  async check({ allowSameVersion = false } = {}) {
-    this.updateState({
-      phase: 'checking',
-      progress: 0,
-      message: '正在检查 GitHub 最新版本…',
-      error: ''
-    });
-    try {
+  async checkProvider(provider, allowSameVersion = false) {
+      if (provider === 'gitee' && (this.installKind !== 'installed' || !/^[a-z\d][a-z\d_.-]*\/[a-z\d][a-z\d_.-]*$/i.test(this.giteeRepo))) {
+        throw new Error('Gitee 发行仓库尚未配置。');
+      }
       const preview = Boolean(parseVersion(this.currentVersion)?.pre);
-      const selectAsset = this.installKind === 'installed' ? selectInstallerAsset : selectPortableAsset;
-      const response = await this.request(`https://api.github.com/repos/${this.repo}/releases${preview ? '?per_page=100' : '/latest'}`);
+      const selectAsset = provider === 'gitee' ? selectGiteeInstallerAsset :
+        this.installKind === 'installed' ? selectInstallerAsset : selectPortableAsset;
+      const endpoint = provider === 'gitee' ? `https://gitee.com/api/v5/repos/${this.giteeRepo}/releases` :
+        `https://api.github.com/repos/${this.repo}/releases`;
+      const response = await this.request(`${endpoint}${preview ? '?per_page=100' : '/latest'}`, 'json', provider);
       const release = preview ? (Array.isArray(response) ? response : [])
         .filter(item => !item.draft && parseVersion(item.tag_name) && selectAsset(item))
         .reduce((best, item) => !best || isNewerVersion(item.tag_name, best.tag_name) ? item : best, null) : response;
-      if (!release) throw new Error('GitHub Release 未提供有效版本。');
+      const label = provider === 'gitee' ? 'Gitee' : 'GitHub';
+      if (!release || (!preview && (release.draft || release.prerelease))) throw new Error(`${label} Release 未提供有效版本。`);
       const latestVersion = String(release.tag_name || release.name || '').replace(/^v/i, '');
       const releaseUrl = String(release.html_url || '');
-      if (!parseVersion(latestVersion)) throw new Error('GitHub Release 未提供有效版本号。');
+      if (!parseVersion(latestVersion)) throw new Error(`${label} Release 未提供有效版本号。`);
       if (!isNewerVersion(latestVersion, this.currentVersion) && !(allowSameVersion && latestVersion === this.currentVersion)) {
         return {
           ok: true,
@@ -219,17 +243,26 @@ class UpdateService {
             releaseUrl,
             releaseNotes: String(release.body || '').slice(0, 20000),
             progress: 100,
-            message: `当前已是最新版本 v${this.currentVersion}`
+            message: `当前已是最新版本 v${this.currentVersion}`,
+            activeSource: provider
           })
         };
       }
-      const asset = selectAsset(release);
+      const selected = selectAsset(release);
+      const asset = selected ? { ...selected, source: provider } : null;
       if (!asset?.browser_download_url) {
         throw new Error(this.installKind === 'installed'
           ? '最新 Release 中没有找到与版本匹配的 Windows 安装包。'
           : '最新 Release 中没有找到 Windows 便携版 EXE。');
       }
-      const expectedDigest = await this.expectedDigest(release, asset);
+      if (provider === 'gitee') {
+        const checksum = (release.assets || []).find(item => /^SHA256SUMS\.txt$/i.test(String(item?.name || '')));
+        const files = [...(asset.parts || [asset]), checksum];
+        if (files.some(item => !item || !isGiteeReleaseAsset(item.browser_download_url, this.giteeRepo))) {
+          throw new Error('Gitee 发行文件地址不匹配。');
+        }
+      }
+      const expectedDigest = await this.expectedDigest(release, asset, provider);
       if (!expectedDigest) {
         throw new Error('最新 Release 缺少 SHA-256 校验信息，已拒绝自动下载。');
       }
@@ -238,23 +271,48 @@ class UpdateService {
         latestVersion,
         releaseUrl,
         releaseNotes: String(release.body || '').slice(0, 20000),
-        message: `发现新版本 v${latestVersion}`
+        message: `发现新版本 v${latestVersion}`,
+        activeSource: provider
       });
       return { ok: true, updateAvailable: true, release, asset, expectedDigest };
-    } catch (error) {
-      return {
-        ok: false,
-        error: error?.message || String(error),
-        state: this.updateState({
-          phase: 'error',
-          message: '检查更新失败',
-          error: error?.message || String(error)
-        })
-      };
+  }
+
+  async check({ allowSameVersion = false, source = this.source } = {}) {
+    const selected = ['auto', 'github', 'gitee'].includes(source) ? source : 'github';
+    const providers = selected === 'auto' && this.installKind === 'installed' && this.giteeRepo
+      ? ['github', 'gitee'] : [selected === 'auto' ? 'github' : selected];
+    const errors = [];
+    this.updateState({ phase: 'checking', progress: 0, message: '正在检查更新…', error: '', activeSource: '' });
+    for (const provider of providers) {
+      try {
+        const result = await this.checkProvider(provider, allowSameVersion);
+        if (result.asset && selected === 'auto' && provider === 'github') result.asset.autoFallback = true;
+        return result;
+      } catch (error) {
+        errors.push(error?.message || String(error));
+      }
     }
+    const error = errors.join('；');
+    return { ok: false, error, state: this.updateState({ phase: 'error', message: '检查更新失败', error }) };
   }
 
   async download(asset, expectedDigest, latestVersion) {
+    const result = await this.downloadAsset(asset, expectedDigest, latestVersion);
+    if (result.ok || asset.source !== 'github' || !asset.autoFallback || !this.giteeRepo) return result;
+    try {
+      const fallback = await this.checkProvider('gitee', true);
+      const fallbackVersion = String(fallback.release?.tag_name || '').replace(/^v/i, '');
+      if (!fallback.updateAvailable || fallbackVersion !== latestVersion || fallback.expectedDigest !== String(expectedDigest).toUpperCase()) {
+        throw new Error('Gitee 版本或安装包校验值与当前更新不一致。');
+      }
+      return await this.downloadAsset(fallback.asset, expectedDigest, latestVersion);
+    } catch (error) {
+      const message = `${result.error}；${error?.message || String(error)}`;
+      return { ok: false, error: message, state: this.updateState({ phase: 'error', message: '更新下载失败', error: message }) };
+    }
+  }
+
+  async downloadAsset(asset, expectedDigest, latestVersion) {
     const updateDir = path.join(this.dataDir, 'updates', `v${latestVersion}`);
     fs.mkdirSync(updateDir, { recursive: true });
     const partialPath = path.join(updateDir, `${path.basename(asset.name)}.partial`);
@@ -287,31 +345,34 @@ class UpdateService {
       error: ''
     });
     try {
-      const response = await this.fetch(asset.browser_download_url, {
-        headers: {
-          Accept: 'application/octet-stream',
-          'User-Agent': `lifeafter-graphics-launcher/${this.currentVersion}`
-        },
-        redirect: 'follow'
-      });
-      if (!response.ok || !response.body) {
-        throw new Error(`更新下载失败：HTTP ${response.status}`);
-      }
-      const total = Math.max(0, Number(asset.size) || Number(response.headers.get('content-length')) || 0);
-      let received = 0;
       const hash = crypto.createHash('sha256');
-      const source = Readable.fromWeb(response.body);
-      source.on('data', chunk => {
-        received += chunk.length;
-        hash.update(chunk);
-        const progress = total ? Math.min(99, Math.floor(received / total * 100)) : 0;
-        if (progress !== this.state.progress) {
-          this.updateState({ progress, message: `正在下载 v${latestVersion} · ${progress}%` });
+      const segments = Array.isArray(asset.parts) ? asset.parts : [asset];
+      const output = await fs.promises.open(partialPath, 'w');
+      try {
+        for (let index = 0; index < segments.length; index++) {
+          const response = await this.fetch(segments[index].browser_download_url, {
+            headers: { Accept: 'application/octet-stream', 'User-Agent': `lifeafter-graphics-launcher/${this.currentVersion}` },
+            redirect: 'follow'
+          });
+          if (!response.ok || !response.body) throw new Error(`更新下载失败：HTTP ${response.status}`);
+          const total = Math.max(0, Number(segments[index].size) || Number(response.headers.get('content-length')) || 0);
+          let received = 0;
+          for await (const value of Readable.fromWeb(response.body)) {
+            const chunk = Buffer.from(value); received += chunk.length; hash.update(chunk);
+            let offset = 0;
+            while (offset < chunk.length) {
+              const { bytesWritten } = await output.write(chunk, offset, chunk.length - offset);
+              if (!bytesWritten) throw new Error('更新文件写入失败。');
+              offset += bytesWritten;
+            }
+            const fraction = total ? Math.min(1, received / total) : 0;
+            const progress = Math.min(99, Math.floor((index + fraction) / segments.length * 100));
+            if (progress !== this.state.progress) this.updateState({ progress, message: `正在下载 v${latestVersion} · ${progress}%` });
+          }
+          if (total && received !== total) throw new Error(`更新文件大小不完整：应为 ${total} 字节，实际 ${received} 字节。`);
         }
-      });
-      await pipeline(source, fs.createWriteStream(partialPath));
-      if (total && received !== total) {
-        throw new Error(`更新文件大小不完整：应为 ${total} 字节，实际 ${received} 字节。`);
+      } finally {
+        await output.close();
       }
       const actualDigest = hash.digest('hex').toUpperCase();
       if (actualDigest !== normalizedDigest) {
