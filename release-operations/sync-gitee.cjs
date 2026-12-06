@@ -44,7 +44,8 @@ class GiteeReleaseSync {
       catch (error) {
         last = error;
         if (attempt === 3 || (error.status && error.status !== 429 && error.status < 500)) break;
-        this.log(`${label}失败，正在重试 (${attempt}/3)`);
+        const reason = error?.status ? `HTTP ${error.status}` : String(error?.name || 'Error');
+        this.log(`${label}失败（${reason}），正在重试 (${attempt}/3)`);
         await this.sleep(attempt * 1500);
       }
     }
@@ -188,12 +189,14 @@ class GiteeReleaseSync {
         if (Number(existing.size) !== expectedSize) throw new Error(`已存在大小不一致的附件：${name}`);
         return;
       }
+      this.log(`开始上传 ${name} (${expectedSize} 字节)`);
       const form = new FormData();
       form.set('access_token', this.giteeToken);
       form.set('file', new Blob([await fs.promises.readFile(file)]), name);
       await this.request(`${this.giteeBase}/releases/${release.id}/attach_files`, {
         method: 'POST', headers: { Authorization: `Bearer ${this.giteeToken}`, 'User-Agent': 'lifeafter-gitee-sync' }, body: form
       }, 'Gitee 上传');
+      this.log(`上传完成 ${name}`);
     });
   }
 

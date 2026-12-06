@@ -4,7 +4,8 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const DEFAULT_PART_SIZE = 64 * 1024 * 1024;
+// Smaller pieces finish within cross-border upload timeouts more reliably.
+const DEFAULT_PART_SIZE = 8 * 1024 * 1024;
 
 function splitInstaller(installer, destination, partSize = DEFAULT_PART_SIZE) {
   const source = path.resolve(installer);
