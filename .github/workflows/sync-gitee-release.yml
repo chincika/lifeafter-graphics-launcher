@@ -25,7 +25,7 @@ on:
         required: false
         type: string
       probe_listing:
-        description: 'Optional number of tiny attachments to test listing (up to 25)'
+        description: 'Optional number of tiny attachments to test listing (up to 60)'
         required: false
         type: string
 

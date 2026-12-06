@@ -342,7 +342,7 @@ class GiteeReleaseSync {
   }
 
   async probeAssetListing(count) {
-    if (!Number.isSafeInteger(count) || count < 1 || count > 25) throw new Error('Gitee 附件列表测试数量无效。');
+    if (!Number.isSafeInteger(count) || count < 1 || count > 60) throw new Error('Gitee 附件列表测试数量无效。');
     const github = await this.githubJson('/releases/latest');
     const release = (await this.listReleases()).find(item => item.tag_name === github?.tag_name);
     if (!release?.id || !release.prerelease) throw new Error('附件列表测试只允许使用对应的预览发行版。');

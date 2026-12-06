@@ -148,8 +148,8 @@ function sync(mock, name, extra = {}) {
   const parallelProbes=await Promise.all(Array.from({length:4},()=>probeSync.probePermissions(1024)));
   assert.equal(parallelProbes.length,4);
   assert.equal(current.files.some(x=>x.name.startsWith('sync-permission-probe-')),false);
-  const listingProbe=await sync(first,'listing-probe').probeAssetListing(25);
-  assert.equal(listingProbe.publicListed,25);
+  const listingProbe=await sync(first,'listing-probe').probeAssetListing(55);
+  assert.equal(listingProbe.publicListed,55);
   assert.equal(current.files.some(x=>x.name.startsWith('sync-list-probe-')),false);
   current.prerelease=false;
 
