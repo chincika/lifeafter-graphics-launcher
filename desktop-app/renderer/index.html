@@ -812,7 +812,9 @@
   </div>
   <div class="modal-backdrop dialog-layer" id="noticeModal" hidden>
     <div class="modal dialog" role="dialog" aria-modal="true" aria-labelledby="noticeTitle">
-      <h3 id="noticeTitle"></h3><p id="noticeBody"></p>
+      <div class="notice-dialog-content" tabindex="0" role="region" aria-label="公告内容">
+        <h3 id="noticeTitle"></h3><p id="noticeBody"></p>
+      </div>
       <label id="noticeAgreement"><input type="checkbox" id="noticeCheck"> 我已阅读并同意上述风险告知</label>
       <div class="modal-actions"><button class="button secondary standard-button" id="noticeLater">稍后处理</button><button class="button primary accent-button" id="noticeConfirm">我知道了</button></div>
     </div>
@@ -827,7 +829,9 @@
   </div>
   <div class="modal-backdrop dialog-layer" id="archiveNoticeModal" hidden>
     <section class="dialog archive-notice-dialog" role="dialog" aria-modal="true" aria-labelledby="archiveNoticeTitle">
-      <h3 id="archiveNoticeTitle"></h3><p id="archiveNoticeBody"></p>
+      <div class="notice-dialog-content" tabindex="0" role="region" aria-label="公告内容">
+        <h3 id="archiveNoticeTitle"></h3><p id="archiveNoticeBody"></p>
+      </div>
       <div class="modal-actions"><button class="button primary accent-button" id="closeArchiveNotice" type="button">关闭</button></div>
     </section>
   </div>

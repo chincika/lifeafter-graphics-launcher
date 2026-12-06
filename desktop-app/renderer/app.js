@@ -1676,7 +1676,7 @@ document.addEventListener('keydown', event => {
     event.preventDefault(); modal.querySelector(close).click();
   }
   if (event.key === 'Tab') {
-    const controls = [...modal.querySelectorAll('button:not(:disabled), input')].filter(element => element.getClientRects().length);
+    const controls = [...modal.querySelectorAll('button:not(:disabled), input, [tabindex="0"]')].filter(element => element.getClientRects().length);
     const first = controls[0]; const last = controls.at(-1);
     if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
@@ -1699,6 +1699,7 @@ async function presentNotices(history = false, requireConsent = false, selectedK
         $('#noticeTitle').textContent = item.title; $('#noticeBody').textContent = item.body;
         $('#noticeAgreement').hidden = !consent; check.checked = false; confirm.disabled = consent;
         confirm.textContent = consent ? '同意并继续' : '我知道了'; modal.hidden = false;
+        modal.querySelector('.notice-dialog-content').scrollTop = 0;
         window.launcher.noticePresented(item);
         (consent ? check : confirm).focus();
         const finish = result => { modal.hidden = true; check.onchange = confirm.onclick = $('#noticeLater').onclick = null; previous?.focus(); resolve(result); };
@@ -1739,6 +1740,7 @@ function openArchivedNotice(item) {
   $('#archiveNoticeTitle').textContent = item.title;
   $('#archiveNoticeBody').textContent = item.body;
   modal.hidden = false;
+  modal.querySelector('.notice-dialog-content').scrollTop = 0;
   $('#closeArchiveNotice').focus();
   $('#closeArchiveNotice').onclick = () => { modal.hidden = true; previous?.focus(); };
 }

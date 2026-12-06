@@ -106,8 +106,18 @@
 .instance-action-slot button { min-height: 30px; padding: 0 8px; white-space: nowrap; font-size: 12px; }
 .instances-dialog-footer { display: flex; justify-content: flex-end; padding-top: 6px; }
 .instances-dialog-footer .button { min-width: 104px; }
-.archive-notice-dialog { width: min(560px, calc(100vw - 32px)); }
-.archive-notice-dialog p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.archive-notice-dialog, #noticeModal .modal {
+  width: min(560px, 100%); max-height: calc(100dvh - 48px); padding: var(--space-lg);
+  display: flex; flex-direction: column; overflow: hidden; text-align: left;
+}
+.notice-dialog-content {
+  min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain;
+  scrollbar-gutter: stable; scrollbar-width: thin; outline-offset: -2px;
+}
+.notice-dialog-content h3 { margin: 0 0 var(--space-sm); font-size: 20px; line-height: 1.35; overflow-wrap: anywhere; }
+.notice-dialog-content p { max-width: none; margin: 0; font-size: 14px; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; }
+.archive-notice-dialog .modal-actions { display: flex; justify-content: flex-end; }
+.archive-notice-dialog .modal-actions .button { min-width: 104px; }
 @media (max-width: 960px) {
   .home-notices { min-height: 240px; }
   .messages-layout { grid-template-columns: minmax(0, 1fr); }

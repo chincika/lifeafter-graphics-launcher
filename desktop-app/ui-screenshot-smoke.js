@@ -157,17 +157,18 @@ let smokeNotices = [];
 let smokeInstances = [];
 let confirmedUpdates = 0;
 let postponedUpdates = 0;
+let lastNoticeAcknowledgement = null;
 const presentedNotices = new Set();
 ipcMain.handle('launcher:fps-consent-status', async () => ({ ok: true, data: { accepted: consentAccepted } }));
 ipcMain.handle('launcher:fps-consent-accept', async () => { consentAccepted = true; return { ok: true }; });
 ipcMain.handle('launcher:get-notices', async (_event, history) => ({ ok: true, messages: smokeNotices.filter(item => history || !presentedNotices.has(item.id)) }));
-ipcMain.handle('launcher:get-notice-archive', async () => ({ ok: true, messages: smokeNotices.map(item => ({ ...item, active: true })) }));
+ipcMain.handle('launcher:get-notice-archive', async () => ({ ok: true, messages: smokeNotices.map(item => ({ ...item, active: item.active !== false })) }));
 ipcMain.handle('launcher:set-primary-instance', async (_event, pid) => {
   smokeInstances = smokeInstances.map(item => ({ ...item, isPrimary: item.pid === pid }));
   return { ok: true, data: { capturedAt: Date.now(), instances: smokeInstances } };
 });
 ipcMain.on('launcher:notice-presented', (_event, item) => presentedNotices.add(item.id));
-ipcMain.handle('launcher:ack-notice', async () => ({ ok: true }));
+ipcMain.handle('launcher:ack-notice', async (_event, payload) => { lastNoticeAcknowledgement = payload; return { ok: true }; });
 ipcMain.handle('launcher:init', async () => ({
   ok: true,
   root: 'D:\\LifeAfter',
@@ -448,6 +449,122 @@ app.whenReady().then(async () => {
   win.webContents.invalidate();
   await new Promise(resolve => setTimeout(resolve, 250));
   fs.writeFileSync(path.resolve(process.env.LAUNCHER_MESSAGES_UI_SCREENSHOT || path.join(__dirname, 'ui-smoke-messages.png')), (await win.webContents.capturePage()).toPNG());
+
+  // Exercise the real archive-row click paths with the maximum supported body
+  // length. Both expired and active notices must be readable in a compact window.
+  const noticeTail = '\n公告末尾 END-TAIL';
+  const longBody = ('第一段保留换行。\n' + 'https://example.invalid/' + 'a'.repeat(300) + '\n' +
+    '这是一条用于检查滚动和完整显示的公告。'.repeat(800)).slice(0, 12000 - noticeTail.length) + noticeTail;
+  const longNotice = {
+    id: 'long-archived', version: '1', digest: 'long-archived', type: 'notice', active: false,
+    title: '长标题'.repeat(40), body: longBody,
+    expiresAt: '2026-01-01T00:00:00Z'
+  };
+  if (longNotice.title.length !== 120 || longNotice.body.length !== 12000) throw Error('Notice boundary fixture is incorrect');
+  smokeNotices = [longNotice, { ...longNotice, id: 'long-active', digest: 'long-active', active: true },
+    { ...longNotice, id: 'long-disclaimer', digest: 'long-disclaimer', active: true, type: 'disclaimer' },
+    { ...longNotice, id: 'short-archived', digest: 'short-archived', title: '短公告', body: '完整的短公告正文。' }];
+  await win.webContents.executeJavaScript('refreshNoticeLists()');
+  win.setSize(1120, 720);
+  await new Promise(resolve => setTimeout(resolve, 200));
+  const inspectNotice = async modalId => win.webContents.executeJavaScript(`(() => {
+    const modal = document.getElementById(${JSON.stringify(modalId)});
+    const dialog = modal.querySelector('.dialog');
+    const content = modal.querySelector('.notice-dialog-content');
+    const title = content?.querySelector('h3');
+    const body = content?.querySelector('p');
+    const button = modal.querySelector('.modal-actions button');
+    const rect = element => element?.getBoundingClientRect().toJSON();
+    return { visible: !modal.hidden, dialog: rect(dialog), content: rect(content), title: rect(title), button: rect(button),
+      viewport: { width: innerWidth, height: innerHeight }, scrollTop: content?.scrollTop,
+      clientHeight: content?.clientHeight, scrollHeight: content?.scrollHeight,
+      clientWidth: content?.clientWidth, scrollWidth: content?.scrollWidth,
+      contentTabIndex: content?.tabIndex, bodyText: body?.textContent };
+  })()`);
+  const checkNoticeStart = (state, expectedBody, label) => {
+    if (!state.visible || !state.content || state.dialog.top < 0 || state.dialog.bottom > state.viewport.height ||
+        state.dialog.left < 0 || state.dialog.right > state.viewport.width || state.title.top < state.content.top ||
+        state.button.bottom > state.dialog.bottom || state.scrollTop !== 0 || state.contentTabIndex !== 0 ||
+        state.bodyText !== expectedBody || state.scrollWidth > state.clientWidth + 1) {
+      throw Error(`${label} notice cannot be read from the beginning: ${JSON.stringify({ ...state, bodyText: state.bodyText?.slice(0, 50) })}`);
+    }
+  };
+  for (const [id, modalId] of [['long-archived', 'archiveNoticeModal'], ['long-active', 'noticeModal']]) {
+    await win.webContents.executeJavaScript(`document.querySelector('#noticeArchiveList [data-notice-key="${id}:1:${id}"]').focus(); document.querySelector('#noticeArchiveList [data-notice-key="${id}:1:${id}"]').click()`);
+    await new Promise(resolve => setTimeout(resolve, 150));
+    const start = await inspectNotice(modalId);
+    checkNoticeStart(start, longNotice.body, id);
+    if (start.scrollHeight <= start.clientHeight) throw Error(`${id} did not expose its long text for scrolling`);
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Tab' });
+    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' });
+    await new Promise(resolve => setTimeout(resolve, 100));
+    const activeAfterTab = await win.webContents.executeJavaScript(`({ isContent: document.activeElement === document.querySelector('#${modalId} .notice-dialog-content'), tag: document.activeElement?.outerHTML.slice(0, 180) })`);
+    if (!activeAfterTab.isContent) {
+      throw Error(`${id} notice content is not reachable by keyboard: ${JSON.stringify(activeAfterTab)}`);
+    }
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'PageDown' });
+    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'PageDown' });
+    await new Promise(resolve => setTimeout(resolve, 300));
+    if ((await inspectNotice(modalId)).scrollTop <= 0) throw Error(`${id} notice did not scroll by keyboard`);
+    const scrolled = await win.webContents.executeJavaScript(`(() => {
+      const content = document.querySelector('#${modalId} .notice-dialog-content');
+      content.scrollTop = content.scrollHeight;
+      const p = content.querySelector('p'), range = document.createRange();
+      range.setStart(p.firstChild, p.firstChild.length - 8); range.setEnd(p.firstChild, p.firstChild.length);
+      const tail = range.getBoundingClientRect(), box = content.getBoundingClientRect();
+      return { top: content.scrollTop, tailVisible: tail.top >= box.top && tail.bottom <= box.bottom + 1 };
+    })()`);
+    if (scrolled.top <= 0 || !scrolled.tailVisible) throw Error(`${id} notice tail is inaccessible: ${JSON.stringify(scrolled)}`);
+    if (process.env.LAUNCHER_NOTICE_UI_SCREENSHOT && id === 'long-archived') {
+      await win.webContents.executeJavaScript(`document.querySelector('#${modalId} .notice-dialog-content').scrollTop = 0`);
+      win.webContents.invalidate(); await new Promise(resolve => setTimeout(resolve, 100));
+      fs.writeFileSync(path.resolve(process.env.LAUNCHER_NOTICE_UI_SCREENSHOT), (await win.webContents.capturePage()).toPNG());
+      await win.webContents.executeJavaScript(`document.querySelector('#${modalId} .notice-dialog-content').scrollTop = document.querySelector('#${modalId} .notice-dialog-content').scrollHeight`);
+    }
+    if (id === 'long-archived') {
+      win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+      win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+    } else {
+      await win.webContents.executeJavaScript("document.querySelector('#noticeLater').click()");
+    }
+    await new Promise(resolve => setTimeout(resolve, 100));
+    if (!await win.webContents.executeJavaScript(`document.querySelector('#${modalId}').hidden && document.activeElement?.dataset.noticeKey === '${id}:1:${id}'`)) {
+      throw Error(`${id} notice did not close or restore focus`);
+    }
+  }
+  await win.webContents.executeJavaScript(`document.querySelector('#noticeArchiveList [data-notice-key="long-disclaimer:1:long-disclaimer"]').click()`);
+  await new Promise(resolve => setTimeout(resolve, 150));
+  checkNoticeStart(await inspectNotice('noticeModal'), longNotice.body, 'disclaimer');
+  const consentBefore = await win.webContents.executeJavaScript(`(() => {
+    const modal = document.querySelector('#noticeModal'), agreement = document.querySelector('#noticeAgreement').getBoundingClientRect();
+    return { disabled: document.querySelector('#noticeConfirm').disabled, agreementTop: agreement.top,
+      agreementBottom: agreement.bottom, dialog: modal.querySelector('.dialog').getBoundingClientRect().toJSON() };
+  })()`);
+  if (!consentBefore.disabled || consentBefore.agreementTop < consentBefore.dialog.top || consentBefore.agreementBottom > consentBefore.dialog.bottom) {
+    throw Error(`Disclaimer agreement is unavailable: ${JSON.stringify(consentBefore)}`);
+  }
+  await win.webContents.executeJavaScript("document.querySelector('#noticeCheck').click(); document.querySelector('#noticeConfirm').click()");
+  await new Promise(resolve => setTimeout(resolve, 150));
+  if (!lastNoticeAcknowledgement?.agreed || lastNoticeAcknowledgement.id !== 'long-disclaimer' ||
+      !await win.webContents.executeJavaScript("document.querySelector('#noticeModal').hidden")) throw Error('Disclaimer agreement did not complete');
+  await win.webContents.executeJavaScript("document.querySelector('#themeToggle').click()");
+  win.webContents.setZoomFactor(1.25);
+  await new Promise(resolve => setTimeout(resolve, 150));
+  await win.webContents.executeJavaScript(`document.querySelector('#noticeArchiveList [data-notice-key="long-archived:1:long-archived"]').click()`);
+  checkNoticeStart(await inspectNotice('archiveNoticeModal'), longNotice.body, 'dark zoomed reopened');
+  if (process.env.LAUNCHER_NOTICE_DARK_SCREENSHOT) {
+    win.webContents.invalidate(); await new Promise(resolve => setTimeout(resolve, 100));
+    fs.writeFileSync(path.resolve(process.env.LAUNCHER_NOTICE_DARK_SCREENSHOT), (await win.webContents.capturePage()).toPNG());
+  }
+  await win.webContents.executeJavaScript("document.querySelector('#closeArchiveNotice').click(); document.querySelector('#themeToggle').click()");
+  win.webContents.setZoomFactor(1);
+  await new Promise(resolve => setTimeout(resolve, 150));
+  await win.webContents.executeJavaScript(`document.querySelector('#noticeArchiveList [data-notice-key="short-archived:1:short-archived"]').click()`);
+  checkNoticeStart(await inspectNotice('archiveNoticeModal'), '完整的短公告正文。', 'short');
+  await win.webContents.executeJavaScript("document.querySelector('#closeArchiveNotice').click()");
+  if (process.env.LAUNCHER_NOTICE_DIALOG_ONLY === '1') { process.stdout.write('Notice dialog smoke passed.\n'); app.quit(); return; }
+  win.setSize(1280, 820);
+  await new Promise(resolve => setTimeout(resolve, 150));
   await win.webContents.executeJavaScript("switchView('launch'); document.querySelector('#themeToggle').click()");
   await new Promise(resolve => setTimeout(resolve, 200));
   const darkTheme = await win.webContents.executeJavaScript("document.documentElement.dataset.theme");
