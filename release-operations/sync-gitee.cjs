@@ -12,6 +12,7 @@ const GITHUB_REPO = 'chincika/lifeafter-graphics-launcher';
 const GITEE_REPO = 'byssfz04/lifeafter-graphics-launcher';
 const RETAIN = 5;
 const MIN_RETAIN = 3;
+const UPLOAD_CONCURRENCY = 4;
 const SOFT_CAPACITY = 900000000;
 const STABLE_TAG = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -29,7 +30,7 @@ class GiteeReleaseSync {
     this.tempDir = options.tempDir;
     this.partSize = options.partSize;
     this.capacityLimit = options.capacityLimit ?? SOFT_CAPACITY;
-    this.requestTimeoutMs = options.requestTimeoutMs ?? 300000;
+    this.requestTimeoutMs = options.requestTimeoutMs ?? 900000;
     this.maxAttempts = options.maxAttempts ?? 3;
     this.sleep = options.sleep || wait;
     this.log = options.log || console.log;
@@ -202,6 +203,19 @@ class GiteeReleaseSync {
     });
   }
 
+  async uploadParts(release, output, parts) {
+    let next = 0; let failure;
+    const worker = async () => {
+      while (!failure && next < parts.length) {
+        const part = parts[next++];
+        try { await this.uploadFile(release, path.join(output, part.name), part.name); }
+        catch (error) { failure ||= error; }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(UPLOAD_CONCURRENCY, parts.length) }, worker));
+    if (failure) throw failure;
+  }
+
   async verifyParts(release, info) {
     const files = await this.attachments(release.id);
     const selected = selectGiteeInstallerAsset({ ...release, assets: Array.from(files.values()) });
@@ -364,7 +378,7 @@ class GiteeReleaseSync {
     const removedForCapacity = await this.ensureCapacity(tag, existing, pending);
     if (!existing) existing = await this.createRelease(github);
     if (!existing?.id) throw new Error('Gitee 未返回发行版 ID。');
-    for (const part of split.parts) await this.uploadFile(existing, path.join(output, part.name), part.name);
+    await this.uploadParts(existing, output, split.parts);
     await this.uploadFile(existing, split.partsIndex, 'PARTS.txt');
     await this.uploadFile(existing, originalSum, 'SHA256SUMS.txt');
     await this.verifyParts(existing, info);

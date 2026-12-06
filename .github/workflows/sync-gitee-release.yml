@@ -32,7 +32,7 @@ jobs:
   sync:
     if: ${{ github.event_name != 'release' || (!github.event.release.draft && !github.event.release.prerelease) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 180
     steps:
       - name: Check out release tooling
         uses: actions/checkout@v4

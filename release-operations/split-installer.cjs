@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 // Smaller pieces finish within cross-border upload timeouts more reliably.
-const DEFAULT_PART_SIZE = 8 * 1024 * 1024;
+const DEFAULT_PART_SIZE = 7 * 1024 * 1024;
 
 function splitInstaller(installer, destination, partSize = DEFAULT_PART_SIZE) {
   const source = path.resolve(installer);

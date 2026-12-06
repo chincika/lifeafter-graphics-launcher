@@ -32,7 +32,8 @@ function oldRelease(version, id) {
 
 function server(options = {}) {
   const state = { releases:options.releases || [], calls:[], deleted:[], uploads:[], failAccepted:options.failAccepted,
-    corrupt:options.corrupt, failGithub:options.failGithub, ghBody:'更新说明', nextId:100, nextFileId:1000 };
+    corrupt:options.corrupt, failGithub:options.failGithub, ghBody:'更新说明', nextId:100, nextFileId:1000,
+    activeUploads:0, maxActiveUploads:0 };
   const ghRelease = () => ({tag_name:tag, name:tag, body:state.ghBody, draft:false, prerelease:false,
     assets:[{name:file,size:contents.length,digest:`sha256:${sha}`,browser_download_url:`${githubBase}/${file}`},
       {name:'SHA256SUMS.txt',browser_download_url:`${githubBase}/SHA256SUMS.txt`}]});
@@ -58,12 +59,18 @@ function server(options = {}) {
       if (!release) return new Response('',{status:404});
       if (method === 'GET') return json(release.files.map(({data,...item})=>item));
       assert.equal(request.body.get('access_token'),'test-secret');
-      const blob=request.body.get('file'); const data=Buffer.from(await blob.arrayBuffer());
-      const base=`https://gitee.com/${giteeRepo}/releases/download/${release.tag_name}`;
-      release.files.push({id:state.nextFileId++,name:blob.name,size:data.length,browser_download_url:`${base}/${blob.name}`,data});
-      state.uploads.push(blob.name);
-      if (state.failAccepted) { state.failAccepted=false; throw new Error('connection interrupted after upload'); }
-      return json({name:blob.name},201);
+      const blob=request.body.get('file');
+      state.activeUploads++; state.maxActiveUploads=Math.max(state.maxActiveUploads,state.activeUploads);
+      try {
+        if (options.uploadDelayMs) await new Promise(resolve=>setTimeout(resolve,options.uploadDelayMs));
+        if (options.failUpload === blob.name) return new Response('',{status:400});
+        const data=Buffer.from(await blob.arrayBuffer());
+        const base=`https://gitee.com/${giteeRepo}/releases/download/${release.tag_name}`;
+        release.files.push({id:state.nextFileId++,name:blob.name,size:data.length,browser_download_url:`${base}/${blob.name}`,data});
+        state.uploads.push(blob.name);
+        if (state.failAccepted) { state.failAccepted=false; throw new Error('connection interrupted after upload'); }
+        return json({name:blob.name},201);
+      } finally { state.activeUploads--; }
     }
     const attachment=url.match(new RegExp(`^${api}/releases/(\\d+)/attach_files/(\\d+)$`));
     if (attachment && method === 'DELETE') {
@@ -135,6 +142,14 @@ function sync(mock, name, extra = {}) {
   assert.equal(largeProbe.bytes,1048576);
   assert.equal(current.files.some(x=>x.name.startsWith('sync-permission-probe-')),false);
   current.prerelease=false;
+
+  const parallel=server({uploadDelayMs:5});
+  assert.equal((await sync(parallel,'parallel').run(tag)).reused,false);
+  assert.ok(parallel.state.maxActiveUploads > 1 && parallel.state.maxActiveUploads <= 4);
+  const failedPart=server({uploadDelayMs:5,failUpload:`${file}.part002`});
+  await assert.rejects(()=>sync(failedPart,'failed-part').run(tag),/HTTP 400/);
+  assert.equal(failedPart.state.releases.find(x=>x.tag_name===tag).prerelease,true);
+  assert.equal(failedPart.state.deleted.length,0);
 
   const failedDownload=server({releases:old.map(x=>({...x,files:[...x.files]})),failGithub:true});
   await assert.rejects(()=>sync(failedDownload,'download-fail').run(tag),/HTTP 503/);

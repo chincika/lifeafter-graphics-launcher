@@ -6,7 +6,7 @@
 
 GitHub Actions 工作流 `.github/workflows/sync-gitee-release.yml` 在正式 Release 发布或说明修改后运行，并每六小时检查一次最新正式版。定期检查也可弥补由 GitHub Actions 自带 `GITHUB_TOKEN` 发布时不触发 Release 工作流的情况。可在 Actions 页面手动运行并留空版本号以重试最新正式版。
 
-工作流从 GitHub 最新正式发行读取安装包和 `SHA256SUMS.txt`，通过 `split-installer.cjs` 生成最多 8 MiB 一卷的文件和 `PARTS.txt`。较小分卷用于降低跨网络上传超时的影响。`PARTS.txt` 只记录文件名、分卷数量及总长度，让更新器能识别缺失的末尾分卷；整包仍沿用原 SHA-256 校验。
+工作流从 GitHub 最新正式发行读取安装包和 `SHA256SUMS.txt`，通过 `split-installer.cjs` 生成最多 7 MiB 一卷的文件和 `PARTS.txt`。较小分卷并行上传，用于降低跨网络上传超时的影响；失败后重试时会复用大小一致的已传分卷。`PARTS.txt` 只记录文件名、分卷数量及总长度，让更新器能识别缺失的末尾分卷；整包仍沿用原 SHA-256 校验。
 
 Gitee 新发行在上传和回读完成前标记为预览版，确认完整后再转为正式版。3.3.6 起的更新器会忽略预览版和附件不完整的发行，并回退查找完整正式版；原 3.2.5 的两个分卷没有 `PARTS.txt`，按已验证的旧版布局兼容。
 
