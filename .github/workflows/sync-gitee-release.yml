@@ -20,12 +20,17 @@ on:
         description: 'Optional transfer test size in bytes (up to 2097152)'
         required: false
         type: string
+      probe_curl:
+        description: 'Use curl for the transfer test'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: gitee-installer-release
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_permissions && 'gitee-permission-probe' || 'gitee-installer-release' }}
   cancel-in-progress: false
 
 jobs:
@@ -46,4 +51,5 @@ jobs:
           RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag || '' }}
           SYNC_PROBE: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_permissions || false }}
           GITEE_PROBE_BYTES: ${{ inputs.probe_bytes || '0' }}
+          GITEE_PROBE_CURL: ${{ inputs.probe_curl || false }}
         run: node release-operations/sync-gitee.cjs
