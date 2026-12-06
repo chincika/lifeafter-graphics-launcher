@@ -5,7 +5,6 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { Readable } = require('node:stream');
-const { spawn } = require('node:child_process');
 const { splitInstaller } = require('./split-installer.cjs');
 const { digestFromText, isNewerVersion, selectGiteeInstallerAsset, splitIndexFromText } = require('../desktop-app/update-service.js');
 
@@ -33,7 +32,6 @@ class GiteeReleaseSync {
     this.capacityLimit = options.capacityLimit ?? SOFT_CAPACITY;
     this.requestTimeoutMs = options.requestTimeoutMs ?? 900000;
     this.maxAttempts = options.maxAttempts ?? 3;
-    this.uploadTransport = options.uploadTransport || 'fetch';
     this.sleep = options.sleep || wait;
     this.log = options.log || console.log;
     if (!this.giteeToken) throw new Error('缺少 GITEE_TOKEN，请在 GitHub Actions Secrets 中配置。');
@@ -195,30 +193,13 @@ class GiteeReleaseSync {
         return;
       }
       this.log(`开始上传 ${name} (${expectedSize} 字节)`);
-      const endpoint = `${this.giteeBase}/releases/${release.id}/attach_files`;
-      if (this.uploadTransport === 'curl') await this.curlUpload(endpoint, file);
-      else {
-        const form = new FormData();
-        form.set('access_token', this.giteeToken);
-        form.set('file', new Blob([await fs.promises.readFile(file)]), name);
-        await this.request(endpoint, {
-          method: 'POST', headers: { Authorization: `Bearer ${this.giteeToken}`, 'User-Agent': 'lifeafter-gitee-sync' }, body: form
-        }, 'Gitee 上传');
-      }
+      const form = new FormData();
+      form.set('access_token', this.giteeToken);
+      form.set('file', new Blob([await fs.promises.readFile(file)]), name);
+      await this.request(`${this.giteeBase}/releases/${release.id}/attach_files`, {
+        method: 'POST', headers: { Authorization: `Bearer ${this.giteeToken}`, 'User-Agent': 'lifeafter-gitee-sync' }, body: form
+      }, 'Gitee 上传');
       this.log(`上传完成 ${name}`);
-    });
-  }
-
-  async curlUpload(endpoint, file) {
-    if (/[\r\n]/.test(this.giteeToken)) throw new Error('Gitee 令牌格式无效。');
-    await new Promise((resolve, reject) => {
-      const args = ['--silent', '--show-error', '--fail', '--max-time', String(Math.ceil(this.requestTimeoutMs / 1000)),
-        '--config', '-', '--form', `file=@${file}`, endpoint];
-      const child = spawn('curl', args, { stdio: ['pipe', 'ignore', 'ignore'] });
-      child.on('error', reject);
-      child.on('close', code => code === 0 ? resolve() : reject(new Error(`curl 上传失败：退出码 ${code}`)));
-      child.stdin.on('error', () => {});
-      child.stdin.end(`header = ${JSON.stringify(`Authorization: Bearer ${this.giteeToken}`)}\n`);
     });
   }
 
@@ -415,8 +396,7 @@ if (require.main === module) {
     const isProbe = process.env.SYNC_PROBE === 'true';
     const sync = new GiteeReleaseSync({ githubToken: process.env.GITHUB_TOKEN, giteeToken: process.env.GITEE_TOKEN,
       tempDir: path.join(process.env.RUNNER_TEMP || process.env.TEMP || '', 'lifeafter-gitee-sync'),
-      ...(isProbe ? { requestTimeoutMs: 60000, maxAttempts: 1,
-        uploadTransport: process.env.GITEE_PROBE_CURL === 'true' ? 'curl' : 'fetch' } : {}) });
+      ...(isProbe ? { requestTimeoutMs: 60000, maxAttempts: 1 } : {}) });
     const result = isProbe
       ? await sync.probePermissions(Number(process.env.GITEE_PROBE_BYTES || 0)) : await sync.run(String(process.env.RELEASE_TAG || ''));
     console.log(JSON.stringify(result));
