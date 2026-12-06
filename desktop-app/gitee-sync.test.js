@@ -130,6 +130,11 @@ function sync(mock, name, extra = {}) {
   const probe=await sync(first,'probe').probePermissions();
   assert.equal(probe.tag,tag);
   assert.equal(current.files.some(x=>x.name.startsWith('sync-permission-probe-')),false);
+  current.prerelease=true;
+  const largeProbe=await sync(first,'large-probe').probePermissions(1048576);
+  assert.equal(largeProbe.bytes,1048576);
+  assert.equal(current.files.some(x=>x.name.startsWith('sync-permission-probe-')),false);
+  current.prerelease=false;
 
   const failedDownload=server({releases:old.map(x=>({...x,files:[...x.files]})),failGithub:true});
   await assert.rejects(()=>sync(failedDownload,'download-fail').run(tag),/HTTP 503/);

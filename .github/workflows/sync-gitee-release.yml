@@ -16,6 +16,10 @@ on:
         required: false
         type: boolean
         default: false
+      probe_bytes:
+        description: 'Optional transfer test size in bytes (up to 2097152)'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -41,4 +45,5 @@ jobs:
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
           RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag || '' }}
           SYNC_PROBE: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_permissions || false }}
+          GITEE_PROBE_BYTES: ${{ inputs.probe_bytes || '0' }}
         run: node release-operations/sync-gitee.cjs

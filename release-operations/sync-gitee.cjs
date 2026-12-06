@@ -29,6 +29,8 @@ class GiteeReleaseSync {
     this.tempDir = options.tempDir;
     this.partSize = options.partSize;
     this.capacityLimit = options.capacityLimit ?? SOFT_CAPACITY;
+    this.requestTimeoutMs = options.requestTimeoutMs ?? 300000;
+    this.maxAttempts = options.maxAttempts ?? 3;
     this.sleep = options.sleep || wait;
     this.log = options.log || console.log;
     if (!this.giteeToken) throw new Error('缺少 GITEE_TOKEN，请在 GitHub Actions Secrets 中配置。');
@@ -39,13 +41,13 @@ class GiteeReleaseSync {
 
   async retry(label, action) {
     let last;
-    for (let attempt = 1; attempt <= 3; attempt++) {
+    for (let attempt = 1; attempt <= this.maxAttempts; attempt++) {
       try { return await action(); }
       catch (error) {
         last = error;
-        if (attempt === 3 || (error.status && error.status !== 429 && error.status < 500)) break;
+        if (attempt === this.maxAttempts || (error.status && error.status !== 429 && error.status < 500)) break;
         const reason = error?.status ? `HTTP ${error.status}` : String(error?.name || 'Error');
-        this.log(`${label}失败（${reason}），正在重试 (${attempt}/3)`);
+        this.log(`${label}失败（${reason}），正在重试 (${attempt}/${this.maxAttempts})`);
         await this.sleep(attempt * 1500);
       }
     }
@@ -53,7 +55,7 @@ class GiteeReleaseSync {
   }
 
   async request(url, options = {}, label = '请求') {
-    const response = await this.fetch(url, { ...options, redirect: 'follow', signal: AbortSignal.timeout(300000) });
+    const response = await this.fetch(url, { ...options, redirect: 'follow', signal: AbortSignal.timeout(this.requestTimeoutMs) });
     if (!response.ok) throw new HttpError(label, response.status);
     return response;
   }
@@ -290,19 +292,22 @@ class GiteeReleaseSync {
     return removed;
   }
 
-  async probePermissions() {
+  async probePermissions(sampleSize = 0) {
+    if (!Number.isSafeInteger(sampleSize) || sampleSize < 0 || sampleSize > 2097152) throw new Error('Gitee 测试附件大小无效。');
     const github = await this.githubJson('/releases/latest');
-    const release = (await this.listReleases()).find(item => item.tag_name === github?.tag_name && !item.prerelease);
-    if (!release?.id) throw new Error('Gitee 尚无可用于验证权限的正式发行版。');
+    const release = (await this.listReleases()).find(item => item.tag_name === github?.tag_name);
+    if (!release?.id) throw new Error('Gitee 尚无可用于验证权限的对应发行版。');
     fs.mkdirSync(this.tempDir, { recursive: true });
     const name = `sync-permission-probe-${crypto.randomBytes(8).toString('hex')}.txt`;
     const file = path.join(this.tempDir, name);
-    fs.writeFileSync(file, 'Gitee Actions permission probe\n', { flag: 'wx' });
+    const sample = sampleSize ? 'x'.repeat(sampleSize) : 'Gitee Actions permission probe\n';
+    fs.writeFileSync(file, sample, { flag: 'wx' });
+    const started = Date.now();
     let failure;
     try {
       await this.uploadFile(release, file, name);
       const uploaded = (await this.attachments(release.id)).get(name);
-      if (!uploaded || await this.textAsset(uploaded, 'gitee', release.tag_name) !== 'Gitee Actions permission probe\n') {
+      if (!uploaded || await this.textAsset(uploaded, 'gitee', release.tag_name) !== sample) {
         throw new Error('Gitee 权限验证附件回读失败。');
       }
     } catch (error) { failure = error; }
@@ -315,7 +320,8 @@ class GiteeReleaseSync {
       }
     } catch (error) { throw new Error(`Gitee 权限验证附件清理失败：${error.message}`); }
     if (failure) throw failure;
-    return { tag: release.tag_name, permissions: 'attachment upload and removal verified' };
+    return { tag: release.tag_name, bytes: Buffer.byteLength(sample), milliseconds: Date.now() - started,
+      permissions: 'attachment upload and removal verified' };
   }
 
   async run(requestedTag = '') {
@@ -373,10 +379,12 @@ class GiteeReleaseSync {
 if (require.main === module) {
   (async () => {
     if (process.env.GITHUB_REPOSITORY !== GITHUB_REPO) throw new Error('当前 GitHub 仓库与发布仓库不匹配。');
+    const isProbe = process.env.SYNC_PROBE === 'true';
     const sync = new GiteeReleaseSync({ githubToken: process.env.GITHUB_TOKEN, giteeToken: process.env.GITEE_TOKEN,
-      tempDir: path.join(process.env.RUNNER_TEMP || process.env.TEMP || '', 'lifeafter-gitee-sync') });
-    const result = process.env.SYNC_PROBE === 'true'
-      ? await sync.probePermissions() : await sync.run(String(process.env.RELEASE_TAG || ''));
+      tempDir: path.join(process.env.RUNNER_TEMP || process.env.TEMP || '', 'lifeafter-gitee-sync'),
+      ...(isProbe ? { requestTimeoutMs: 60000, maxAttempts: 1 } : {}) });
+    const result = isProbe
+      ? await sync.probePermissions(Number(process.env.GITEE_PROBE_BYTES || 0)) : await sync.run(String(process.env.RELEASE_TAG || ''));
     console.log(JSON.stringify(result));
   })().catch(error => { console.error(error?.message || String(error)); process.exitCode = 1; });
 }
