@@ -53,11 +53,14 @@ function server(options = {}) {
       const release={id:state.nextId++,tag_name:body.tag_name,name:body.name,body:body.body,prerelease:body.prerelease,files:[]};
       state.releases.push(release); return json(snapshot(release),201);
     }
-    const upload=url.match(new RegExp(`^${api}/releases/(\\d+)/attach_files$`));
+    const upload=url.match(new RegExp(`^${api}/releases/(\\d+)/attach_files(?:\\?per_page=100&page=(\\d+))?$`));
     if (upload) {
       const release=state.releases.find(x=>x.id===Number(upload[1]));
       if (!release) return new Response('',{status:404});
-      if (method === 'GET') return json(release.files.map(({data,...item})=>item));
+      if (method === 'GET') {
+        const page=Number(upload[2] || 1);
+        return json(release.files.slice((page-1)*100,page*100).map(({data,...item})=>item));
+      }
       assert.equal(request.body.get('access_token'),'test-secret');
       const blob=request.body.get('file');
       state.activeUploads++; state.maxActiveUploads=Math.max(state.maxActiveUploads,state.activeUploads);
@@ -145,7 +148,15 @@ function sync(mock, name, extra = {}) {
   const parallelProbes=await Promise.all(Array.from({length:4},()=>probeSync.probePermissions(1024)));
   assert.equal(parallelProbes.length,4);
   assert.equal(current.files.some(x=>x.name.startsWith('sync-permission-probe-')),false);
+  const listingProbe=await sync(first,'listing-probe').probeAssetListing(25);
+  assert.equal(listingProbe.publicListed,25);
+  assert.equal(current.files.some(x=>x.name.startsWith('sync-list-probe-')),false);
   current.prerelease=false;
+
+  const many=oldRelease('3.0.0',99);
+  many.files=Array.from({length:137},(_,index)=>({name:`file-${index}`,size:1}));
+  const pages=server({releases:[many]});
+  assert.equal((await sync(pages,'attachment-pages').attachments(many.id)).size,137);
 
   const parallel=server({uploadDelayMs:5});
   assert.equal((await sync(parallel,'parallel').run(tag)).reused,false);

@@ -89,14 +89,17 @@ class GiteeReleaseSync {
   }
 
   async attachments(id) {
-    const list = await this.retry('读取 Gitee 附件', () => this.giteeJson(`/releases/${id}/attach_files`));
-    if (!Array.isArray(list)) throw new Error('Gitee 附件列表无效。');
     const map = new Map();
-    for (const item of list) {
-      if (map.has(item.name)) throw new Error(`Gitee 发行附件重名：${item.name}`);
-      map.set(item.name, item);
+    for (let page = 1; page <= 100; page++) {
+      const list = await this.retry('读取 Gitee 附件', () => this.giteeJson(`/releases/${id}/attach_files?per_page=100&page=${page}`));
+      if (!Array.isArray(list)) throw new Error('Gitee 附件列表无效。');
+      for (const item of list) {
+        if (map.has(item.name)) throw new Error(`Gitee 发行附件重名：${item.name}`);
+        map.set(item.name, item);
+      }
+      if (list.length < 100) return map;
     }
-    return map;
+    throw new Error('Gitee 附件列表过长。');
   }
 
   assetUrl(url, provider, tag) {
@@ -338,6 +341,42 @@ class GiteeReleaseSync {
       permissions: 'attachment upload and removal verified' };
   }
 
+  async probeAssetListing(count) {
+    if (!Number.isSafeInteger(count) || count < 1 || count > 25) throw new Error('Gitee 附件列表测试数量无效。');
+    const github = await this.githubJson('/releases/latest');
+    const release = (await this.listReleases()).find(item => item.tag_name === github?.tag_name);
+    if (!release?.id || !release.prerelease) throw new Error('附件列表测试只允许使用对应的预览发行版。');
+    fs.mkdirSync(this.tempDir, { recursive: true });
+    const prefix = `sync-list-probe-${crypto.randomBytes(8).toString('hex')}-`;
+    const parts = Array.from({ length: count }, (_, index) => ({ name: `${prefix}${String(index + 1).padStart(2, '0')}.txt` }));
+    for (const part of parts) fs.writeFileSync(path.join(this.tempDir, part.name), 'list probe\n', { flag: 'wx' });
+    let failure; let result;
+    try {
+      await this.uploadParts(release, this.tempDir, parts);
+      const attachments = await this.attachments(release.id);
+      const listed = (await this.listReleases()).find(item => item.id === release.id);
+      const assetNames = new Set((listed?.assets || []).map(item => item.name));
+      const publicList = await this.request(`${this.giteeBase}/releases?per_page=100&page=1`, {}, 'Gitee 公开发行列表');
+      const publicRelease = (await publicList.json()).find(item => item.id === release.id);
+      const publicNames = new Set((publicRelease?.assets || []).map(item => item.name));
+      const missing = parts.filter(part => !attachments.has(part.name) || !assetNames.has(part.name) || !publicNames.has(part.name));
+      if (missing.length) throw new Error(`Gitee 附件列表缺少 ${missing.length} 个测试文件。`);
+      result = { tag: release.tag_name, uploaded: count, listed: count, publicListed: count };
+    } catch (error) { failure = error; }
+    try {
+      const uploaded = await this.attachments(release.id);
+      for (const part of parts) {
+        const item = uploaded.get(part.name);
+        if (!item) continue;
+        if (!Number.isSafeInteger(Number(item.id)) || Number(item.id) <= 0) throw new Error('测试附件 ID 无效。');
+        await this.giteeJson(`/releases/${release.id}/attach_files/${item.id}`, 'DELETE', {});
+      }
+      if (Array.from((await this.attachments(release.id)).keys()).some(name => name.startsWith(prefix))) throw new Error('测试附件尚未全部移除。');
+    } catch (error) { throw new Error(`Gitee 附件列表测试清理失败：${error.message}`); }
+    if (failure) throw failure;
+    return result;
+  }
+
   async run(requestedTag = '') {
     if (requestedTag && !STABLE_TAG.test(requestedTag)) return { skipped: '不是正式程序版本' };
     const github = await this.githubJson('/releases/latest');
@@ -399,14 +438,18 @@ if (require.main === module) {
       ...(isProbe ? { requestTimeoutMs: 120000, maxAttempts: 1 } : {}) });
     let result;
     if (isProbe) {
+      const listingCount = Number(process.env.GITEE_PROBE_LISTING || 0);
       const count = Number(process.env.GITEE_PROBE_PARALLEL || 1);
       if (!Number.isSafeInteger(count) || count < 1 || count > 4) throw new Error('Gitee 并行测试数量无效。');
       const started = Date.now();
-      const outcomes = await Promise.allSettled(Array.from({ length: count },
-        () => sync.probePermissions(Number(process.env.GITEE_PROBE_BYTES || 0))));
-      const failure = outcomes.find(item => item.status === 'rejected');
-      if (failure) throw failure.reason;
-      result = { milliseconds: Date.now() - started, tests: outcomes.map(item => item.value) };
+      if (listingCount) result = await sync.probeAssetListing(listingCount);
+      else {
+        const outcomes = await Promise.allSettled(Array.from({ length: count },
+          () => sync.probePermissions(Number(process.env.GITEE_PROBE_BYTES || 0))));
+        const failure = outcomes.find(item => item.status === 'rejected');
+        if (failure) throw failure.reason;
+        result = { milliseconds: Date.now() - started, tests: outcomes.map(item => item.value) };
+      }
     } else result = await sync.run(String(process.env.RELEASE_TAG || ''));
     console.log(JSON.stringify(result));
   })().catch(error => { console.error(error?.message || String(error)); process.exitCode = 1; });
