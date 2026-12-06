@@ -2,11 +2,15 @@
 
 `byssfz04/lifeafter-graphics-launcher` 只存放发行附件，程序源码仍以 GitHub 为准。两边使用相同的版本标签、标题、说明和整包 SHA-256。不要把安装包或分卷提交到 Git 仓库。
 
+每次程序版本均须推送 GitHub 和 Gitee 两个平台；发起 Gitee 自动同步即可，不等待同步结束，也不为验证重复下载安装包。如实报告同步任务状态。
+
+更新检查优先读取 Gitee 发行页面的公开 JSON；页面不可用时尝试 OpenAPI。两者都不可用时显示错误，不把故障误报成已是最新版。页面数据必须提供明确的正式版标记和与版本匹配的 Gitee 附件地址，下载前仍核对分卷清单，下载后校验整包 SHA-256。Gitee 的 OpenAPI 可能对未登录请求返回 `403 Forbidden (Rate Limit Exceeded)`，此时不能依赖重复请求消除限流。旧版本遇到这一错误可先切换到“自动切换”或“GitHub”更新。
+
 ## 自动同步
 
 GitHub Actions 工作流 `.github/workflows/sync-gitee-release.yml` 在正式 Release 发布或说明修改后运行，并每六小时检查一次最新正式版。定期检查也可弥补由 GitHub Actions 自带 `GITHUB_TOKEN` 发布时不触发 Release 工作流的情况。可在 Actions 页面手动运行并留空版本号以重试最新正式版。
 
-工作流从 GitHub 最新正式发行读取安装包和 `SHA256SUMS.txt`，通过 `split-installer.cjs` 生成最多 2 MiB 一卷的文件和 `PARTS.txt`。较小分卷并行上传，用于降低跨网络上传超时的影响；失败后重试时会复用大小一致的已传分卷。`PARTS.txt` 只记录文件名、分卷数量及总长度，让更新器能识别缺失的末尾分卷；整包仍沿用原 SHA-256 校验。
+工作流从 GitHub 最新正式发行读取安装和 `SHA256SUMS.txt`，通过 `split-installer.cjs` 生成最多 2 MiB 一卷的文件和 `PARTS.txt`。较小分卷并行上传，用于降低跨网络上传超时的影响；失败后重试时会复用大小一致的已传分卷。`PARTS.txt` 只记录文件名、分卷数量及总长度，让更新器能识别缺失的末尾分卷包；整包仍沿用原 SHA-256 校验。
 
 Gitee 新发行在上传和回读完成前标记为预览版，确认完整后再转为正式版。3.3.6 起的更新器会忽略预览版和附件不完整的发行，并回退查找完整正式版；原 3.2.5 的两个分卷没有 `PARTS.txt`，按已验证的旧版布局兼容。
 

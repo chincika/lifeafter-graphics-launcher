@@ -2,7 +2,7 @@
 
 一个用于切换《明日之后》PC 端画质配置、帧率解锁、多开游戏并监控实例状态的 Windows 启动器。
 
-[下载 3.3.6 安装版](https://github.com/chincika/lifeafter-graphics-launcher/releases/latest)
+[下载 3.3.7 安装版（GitHub）](https://github.com/chincika/lifeafter-graphics-launcher/releases/latest) · [Gitee 发行页](https://gitee.com/byssfz04/lifeafter-graphics-launcher/releases)
 
 
 
@@ -43,7 +43,7 @@ GitHub 地址：https://github.com/chincika/lifeafter-graphics-launcher
 
 ## 使用方式
 
-前往[最新正式发行](https://github.com/chincika/lifeafter-graphics-launcher/releases/latest)，下载并运行 `LifeAfterLauncher-Setup-3.3.6.exe`，按提示选择安装目录。旧单文件版已停止维护，请通过 GitHub 下载安装版。首次启动会导入能够识别的旧设置和备份。
+前往 [GitHub 最新正式发行](https://github.com/chincika/lifeafter-graphics-launcher/releases/latest)，下载并运行 `LifeAfterLauncher-Setup-3.3.7.exe`，按提示选择安装目录。也可在启动器中选择 Gitee 更新源；[Gitee 发行页](https://gitee.com/byssfz04/lifeafter-graphics-launcher/releases)提供安装包分卷，启动器会自动下载、合并并校验。旧单文件版已停止维护，请使用安装版。首次启动会导入能够识别的旧设置和备份。
 
 ## 编译安装版
 
@@ -60,6 +60,6 @@ npm run installer
 
 ## 版本
 
-当前正式版为 v3.3.6。
+当前正式版为 v3.3.7。
 
 完整更新内容见 [CHANGELOG.md](CHANGELOG.md)。

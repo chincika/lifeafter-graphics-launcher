@@ -88,6 +88,32 @@ function isGiteeReleaseAsset(url, repo) {
   } catch { return false; }
 }
 
+// Gitee's public website exposes a different release representation from its
+// OpenAPI. Only accept the expected release files and their canonical URLs.
+function giteeWebRelease(item, repo) {
+  const tag = String(item?.tag?.name || '');
+  const info = item?.release;
+  if (!parseVersion(tag) || typeof info?.is_prerelease !== 'boolean' || !Array.isArray(info.attach_files)) return null;
+  const version = tag.replace(/^v/i, '');
+  const installer = `LifeAfterLauncher-Setup-${version}.exe`;
+  const names = new Set();
+  const assets = [];
+  const partPrefix = `${installer}.part`;
+  for (const file of info.attach_files) {
+    const name = String(file?.name || '');
+    if (name !== installer && !(name.startsWith(partPrefix) && /^\d{3}$/.test(name.slice(partPrefix.length))) &&
+        name !== 'PARTS.txt' && name !== 'SHA256SUMS.txt') continue;
+    if (names.has(name) || file.censor_failed === true) return null;
+    names.add(name);
+    const expectedUrl = `https://gitee.com/${repo}/releases/download/${tag}/${name}`;
+    if (file.cli_download_url !== expectedUrl) return null;
+    assets.push({ name, browser_download_url: expectedUrl });
+  }
+  return { tag_name: tag, prerelease: info.is_prerelease, draft: false,
+    html_url: `https://gitee.com/${repo}/releases/tag/${tag}`,
+    body: typeof info.description === 'string' ? info.description : '', assets };
+}
+
 function digestFromText(text, assetName) {
   for (const line of String(text || '').split(/\r?\n/)) {
     const match = line.match(/^\s*([a-f0-9]{64})\s+[* ]?(.+?)\s*$/i);
@@ -222,7 +248,32 @@ class UpdateService {
     return digestFromText(text, asset.name);
   }
 
-  async selectCompleteGiteeRelease() {
+  async listGiteeWebReleases() {
+    const endpoint = `https://gitee.com/${this.giteeRepo}/releases.json`;
+    const releases = [];
+    const tags = new Set();
+    let expectedCount;
+    let received = 0;
+    for (let page = 1; page <= 100; page++) {
+      const result = await this.request(`${endpoint}?per_page=100&page=${page}`, 'json', 'gitee');
+      if (!Array.isArray(result?.releases) || !Number.isSafeInteger(result.count) || result.count < 0 || result.count > 10000 ||
+          (expectedCount !== undefined && result.count !== expectedCount)) throw new Error('Gitee 网页发行列表无效。');
+      expectedCount = result.count;
+      received += result.releases.length;
+      if (received > expectedCount || (!result.releases.length && received < expectedCount)) throw new Error('Gitee 网页发行列表不完整。');
+      for (const item of result.releases) {
+        const release = giteeWebRelease(item, this.giteeRepo);
+        if (!release) continue;
+        if (tags.has(release.tag_name)) throw new Error('Gitee 网页发行列表包含重复版本。');
+        tags.add(release.tag_name);
+        releases.push(release);
+      }
+      if (received === expectedCount) return releases;
+    }
+    throw new Error('Gitee 网页发行列表过长。');
+  }
+
+  async listGiteeApiReleases() {
     const endpoint = `https://gitee.com/api/v5/repos/${this.giteeRepo}/releases`;
     const releases = [];
     for (let page = 1; page <= 100; page++) {
@@ -231,6 +282,20 @@ class UpdateService {
       releases.push(...batch);
       if (batch.length < 100) break;
       if (page === 100) throw new Error('Gitee 发行列表过长。');
+    }
+    return releases;
+  }
+
+  async selectCompleteGiteeRelease() {
+    let releases;
+    try {
+      releases = await this.listGiteeWebReleases();
+    } catch (webError) {
+      try {
+        releases = await this.listGiteeApiReleases();
+      } catch (apiError) {
+        throw new Error(`Gitee 发行数据获取失败：${webError?.message || String(webError)}；${apiError?.message || String(apiError)}`);
+      }
     }
     const candidates = releases.filter(item => !item?.draft && !item?.prerelease &&
       parseVersion(item?.tag_name) && !parseVersion(item.tag_name).pre)
