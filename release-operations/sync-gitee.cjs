@@ -228,13 +228,16 @@ class GiteeReleaseSync {
     if (!index || index.count !== selected.parts.length || index.size !== info.size || sum !== info.digest) throw new Error('Gitee 分卷信息不一致。');
     await this.retry('回读 Gitee 分卷', async () => {
       const hash = crypto.createHash('sha256'); let bytes = 0;
-      for (const part of selected.parts) {
+      this.log(`开始回读 Gitee 安装包（${selected.parts.length} 卷）`);
+      for (const [index, part] of selected.parts.entries()) {
         const url = this.assetUrl(part.browser_download_url, 'gitee', info.tag);
         const response = await this.request(url, {}, 'Gitee 下载');
         if (!response.body) throw new Error('Gitee 分卷内容为空。');
         for await (const value of Readable.fromWeb(response.body)) { const chunk = Buffer.from(value); hash.update(chunk); bytes += chunk.length; }
+        if ((index + 1) % 10 === 0 || index + 1 === selected.parts.length) this.log(`已回读 ${index + 1}/${selected.parts.length} 卷`);
       }
       if (bytes !== info.size || hash.digest('hex').toUpperCase() !== info.digest) throw new Error('Gitee 回读安装包与 GitHub 不一致。');
+      this.log('Gitee 安装包回读完成');
     });
   }
 
