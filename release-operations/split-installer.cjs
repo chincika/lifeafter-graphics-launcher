@@ -19,7 +19,8 @@ function splitInstaller(installer, destination, partSize = DEFAULT_PART_SIZE) {
   fs.mkdirSync(output, { recursive: true });
   const names = Array.from({ length: count }, (_, index) => `${name}.part${String(index + 1).padStart(3, '0')}`);
   const checksums = path.join(output, 'SHA256SUMS.txt');
-  if ([checksums, ...names.map(item => path.join(output, item))].some(file => fs.existsSync(file))) {
+  const partsIndex = path.join(output, 'PARTS.txt');
+  if ([checksums, partsIndex, ...names.map(item => path.join(output, item))].some(file => fs.existsSync(file))) {
     throw new Error('输出文件已存在，不会覆盖。');
   }
   const hash = crypto.createHash('sha256');
@@ -51,7 +52,8 @@ function splitInstaller(installer, destination, partSize = DEFAULT_PART_SIZE) {
   if (parts.reduce((total, part) => total + part.size, 0) !== stat.size) throw new Error('分卷后的总长度不匹配。');
   const digest = hash.digest('hex').toUpperCase();
   fs.writeFileSync(checksums, `${digest}  ${name}\n`, { flag: 'wx' });
-  return { name, size: stat.size, sha256: digest, parts, checksums };
+  fs.writeFileSync(partsIndex, `${name} ${count} ${stat.size}\n`, { flag: 'wx' });
+  return { name, size: stat.size, sha256: digest, parts, checksums, partsIndex };
 }
 
 if (require.main === module) {

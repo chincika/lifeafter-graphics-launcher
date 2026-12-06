@@ -19,6 +19,7 @@ const release = {
   body: '测试更新说明', assets: [
     { name: `${name}.part002`, browser_download_url: `${base}/${name}.part002` },
     { name: 'SHA256SUMS.txt', browser_download_url: `${base}/SHA256SUMS.txt` },
+    { name: 'PARTS.txt', browser_download_url: `${base}/PARTS.txt` },
     { name: `${name}.part001`, browser_download_url: `${base}/${name}.part001` }
   ]
 };
@@ -38,8 +39,9 @@ function fakeFetch({ githubStatus = 403, githubDownloadStatus = 200, giteeStatus
       return binary(data);
     }
     if (url.startsWith('https://gitee.com/api/v5/')) return giteeStatus === 200
-      ? new Response(JSON.stringify(giteeRelease)) : new Response('', { status: giteeStatus });
+      ? new Response(JSON.stringify(Array.isArray(giteeRelease) ? giteeRelease : [giteeRelease])) : new Response('', { status: giteeStatus });
     if (url.endsWith('/SHA256SUMS.txt')) return new Response(`${giteeDigest}  ${name}\n`);
+    if (url.endsWith('/PARTS.txt')) return new Response(`${name} 2 ${data.length}\n`);
     if (url.endsWith('.part001')) return binary(partData[0]);
     if (url.endsWith('.part002')) return binary(corrupt ? Buffer.from('wrong bytes') : partData[1]);
     throw new Error(`Unexpected request ${url}`);
@@ -110,14 +112,13 @@ function service(source, mock, subdir) {
   const missingTail = { ...release, assets: release.assets.filter(item => !item.name.endsWith('.part002')) };
   const tailService = service('gitee', fakeFetch({ giteeRelease: missingTail }), 'missing-tail');
   const tailCheck = await tailService.check();
-  assert.equal(tailCheck.ok, true);
-  assert.equal((await tailService.download(tailCheck.asset, tailCheck.expectedDigest, version)).ok, false);
+  assert.equal(tailCheck.ok, false);
   assert.equal(fs.existsSync(path.join(root, 'missing-tail', 'updates', `v${version}`, name)), false);
 
   const wrongHost = { ...release, assets: release.assets.map(item => item.name.endsWith('.part001')
     ? { ...item, browser_download_url: 'https://example.invalid/not-a-gitee-asset' } : item) };
   const wrongHostService = service('gitee', fakeFetch({ giteeRelease: wrongHost }), 'wrong-host');
-  assert.match((await wrongHostService.check()).error, /地址不匹配/);
+  assert.match((await wrongHostService.check()).error, /附件完整/);
 
   const mismatchMock = fakeFetch({ githubStatus: 200, githubDownloadStatus: 503, giteeDigest: '0'.repeat(64) });
   const mismatch = service('auto', mismatchMock, 'mismatch');

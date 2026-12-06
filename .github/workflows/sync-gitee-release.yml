@@ -1,0 +1,44 @@
+name: Sync installer release to Gitee
+
+on:
+  release:
+    types: [published, edited]
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Latest stable tag, or leave empty'
+        required: false
+        type: string
+      verify_permissions:
+        description: 'Test Gitee attachment upload and removal'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gitee-installer-release
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: ${{ github.event_name != 'release' || (!github.event.release.draft && !github.event.release.prerelease) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out release tooling
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Synchronize latest installer
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag || '' }}
+          SYNC_PROBE: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_permissions || false }}
+        run: node release-operations/sync-gitee.cjs

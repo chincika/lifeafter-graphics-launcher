@@ -18,10 +18,11 @@ const { splitInstaller } = require('../release-operations/split-installer.cjs');
   const repo = 'byssfz04/lifeafter-graphics-launcher';
   const assetBase = `https://gitee.com/${repo}/releases/download/v${version}`;
   const assets = [...split.parts.map(part => ({ name: part.name, browser_download_url: `${assetBase}/${part.name}` })),
-    { name: 'SHA256SUMS.txt', browser_download_url: `${assetBase}/SHA256SUMS.txt` }];
+    { name: 'SHA256SUMS.txt', browser_download_url: `${assetBase}/SHA256SUMS.txt` },
+    { name: 'PARTS.txt', browser_download_url: `${assetBase}/PARTS.txt` }];
   const fetchImpl = async url => {
     url = String(url);
-    if (url.startsWith('https://gitee.com/api/v5/')) return new Response(JSON.stringify({ tag_name: `v${version}`, assets }));
+    if (url.startsWith('https://gitee.com/api/v5/')) return new Response(JSON.stringify([{ tag_name: `v${version}`, assets }]));
     const name = decodeURIComponent(new URL(url).pathname.split('/').at(-1));
     const file = path.join(partsDir, name);
     const stat = fs.statSync(file);

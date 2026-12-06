@@ -17,6 +17,7 @@ assert.equal(result.sha256, digest);
 assert.equal(result.size, content.length);
 assert.deepEqual(Buffer.concat(result.parts.map(item => fs.readFileSync(path.join(root, 'parts', item.name)))), content);
 assert.equal(fs.readFileSync(result.checksums, 'utf8'), `${digest}  ${path.basename(source)}\n`);
+assert.equal(fs.readFileSync(result.partsIndex, 'utf8'), `${path.basename(source)} 3 ${content.length}\n`);
 assert.throws(() => splitInstaller(source, path.join(root, 'parts'), 16), /不会覆盖/);
 assert.deepEqual(fs.readFileSync(path.join(root, 'parts', result.parts[0].name)), content.subarray(0, 16));
 console.log('Gitee installer split tests passed');

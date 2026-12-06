@@ -1,13 +1,13 @@
 {
   "name": "lifeafter-graphics-launcher",
-  "version": "3.2.5",
+  "version": "3.3.6",
   "description": "Windows 11 Fluent desktop launcher for LifeAfter graphics profiles",
   "main": "main.js",
   "author": "不与世俗纷争",
   "license": "MIT",
   "scripts": {
     "start": "electron .",
-    "test": "node startup-checks.test.js && node history-store.test.js && node background-services.test.js && node game-installations-store.test.js && node process-scheduling.test.js && node super-extreme.test.js && node installed-backend-paths.test.js && node portable-runtime.test.js && node runtime-assets.test.js && node installed-data.test.js && node game-backup-migration.test.js && node remote-notices.test.js && node instance-identity.test.js && node update-service.test.js && node gitee-update.test.js && node gitee-split.test.js && node installed-update-consent.test.js && node component-hotfix.test.js && node component-hotfix-live.test.js && node installer-update.test.js",
+    "test": "node startup-checks.test.js && node history-store.test.js && node background-services.test.js && node game-installations-store.test.js && node process-scheduling.test.js && node super-extreme.test.js && node installed-backend-paths.test.js && node portable-runtime.test.js && node runtime-assets.test.js && node installed-data.test.js && node game-backup-migration.test.js && node remote-notices.test.js && node instance-identity.test.js && node update-service.test.js && node gitee-update.test.js && node gitee-release-selection.test.js && node gitee-split.test.js && node gitee-sync.test.js && node installed-update-consent.test.js && node component-hotfix.test.js && node component-hotfix-live.test.js && node installer-update.test.js",
     "pack": "electron-builder --dir",
     "preportable": "node build-renderer-manifest.cjs && npm test",
     "portable": "electron-builder --config electron-builder.portable.cjs",

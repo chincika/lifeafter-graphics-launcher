@@ -2,7 +2,7 @@
 
 一个用于切换《明日之后》PC 端画质配置、帧率解锁、多开游戏并监控实例状态的 Windows 启动器。
 
-[下载 3.2.5 安装版](https://github.com/chincika/lifeafter-graphics-launcher/releases/latest)
+[下载 3.3.6 安装版](https://github.com/chincika/lifeafter-graphics-launcher/releases/latest)
 
 
 
@@ -43,7 +43,7 @@ GitHub 地址：https://github.com/chincika/lifeafter-graphics-launcher
 
 ## 使用方式
 
-前往[最新正式发行](https://github.com/chincika/lifeafter-graphics-launcher/releases/latest)，下载并运行 `LifeAfterLauncher-Setup-3.2.5.exe`，按提示选择安装目录。旧单文件版已停止维护，请通过 GitHub 下载安装版。首次启动会导入能够识别的旧设置和备份。
+前往[最新正式发行](https://github.com/chincika/lifeafter-graphics-launcher/releases/latest)，下载并运行 `LifeAfterLauncher-Setup-3.3.6.exe`，按提示选择安装目录。旧单文件版已停止维护，请通过 GitHub 下载安装版。首次启动会导入能够识别的旧设置和备份。
 
 ## 编译安装版
 
@@ -60,6 +60,6 @@ npm run installer
 
 ## 版本
 
-当前正式版为 v3.2.5。
+当前正式版为 v3.3.6。
 
 完整更新内容见 [CHANGELOG.md](CHANGELOG.md)。

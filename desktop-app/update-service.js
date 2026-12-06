@@ -98,6 +98,14 @@ function digestFromText(text, assetName) {
   return '';
 }
 
+function splitIndexFromText(text, assetName) {
+  const match = String(text || '').trim().match(/^(\S+)\s+(\d+)\s+(\d+)$/);
+  if (!match || match[1] !== assetName) return null;
+  const count = Number(match[2]); const size = Number(match[3]);
+  return Number.isSafeInteger(count) && count >= 1 && count <= 999 &&
+    Number.isSafeInteger(size) && size >= count ? { count, size } : null;
+}
+
 function sha256File(filePath) {
   return new Promise((resolve, reject) => {
     const hash = crypto.createHash('sha256');
@@ -214,6 +222,48 @@ class UpdateService {
     return digestFromText(text, asset.name);
   }
 
+  async selectCompleteGiteeRelease() {
+    const endpoint = `https://gitee.com/api/v5/repos/${this.giteeRepo}/releases`;
+    const releases = [];
+    for (let page = 1; page <= 100; page++) {
+      const batch = await this.request(`${endpoint}?per_page=100&page=${page}`, 'json', 'gitee');
+      if (!Array.isArray(batch)) throw new Error('Gitee 发行列表无效。');
+      releases.push(...batch);
+      if (batch.length < 100) break;
+      if (page === 100) throw new Error('Gitee 发行列表过长。');
+    }
+    const candidates = releases.filter(item => !item?.draft && !item?.prerelease &&
+      parseVersion(item?.tag_name) && !parseVersion(item.tag_name).pre)
+      .sort((a, b) => isNewerVersion(a.tag_name, b.tag_name) ? -1 : isNewerVersion(b.tag_name, a.tag_name) ? 1 : 0);
+    for (const release of candidates) {
+      try {
+        const selected = selectGiteeInstallerAsset(release);
+        if (!selected) continue;
+        const asset = { ...selected, source: 'gitee' };
+        const checksum = (release.assets || []).find(item => /^SHA256SUMS\.txt$/i.test(String(item?.name || '')));
+        const files = [...(asset.parts || [asset]), checksum];
+        if (files.some(item => !item || !isGiteeReleaseAsset(item.browser_download_url, this.giteeRepo))) continue;
+        if (asset.parts) {
+          const index = (release.assets || []).find(item => item?.name === 'PARTS.txt');
+          let expectedParts;
+          if (index && isGiteeReleaseAsset(index.browser_download_url, this.giteeRepo)) {
+            expectedParts = splitIndexFromText(await this.request(index.browser_download_url, 'text', 'gitee'), asset.name);
+          } else if (!index && String(release.tag_name).replace(/^v/i, '') === '3.2.5') {
+            // The first Gitee release predates PARTS.txt; its two uploaded pieces were verified at publication.
+            expectedParts = { count: 2 };
+          }
+          if (!expectedParts || asset.parts.length !== expectedParts.count) continue;
+          if (expectedParts.size) asset.size = expectedParts.size;
+        }
+        const expectedDigest = await this.expectedDigest(release, asset, 'gitee');
+        if (expectedDigest) return { release, asset, expectedDigest };
+      } catch {
+        // A missing or unavailable file should not hide an older complete release.
+      }
+    }
+    throw new Error('Gitee 未找到附件完整的正式发行版。');
+  }
+
   async checkProvider(provider, allowSameVersion = false) {
       if (provider === 'gitee' && (this.installKind !== 'installed' || !/^[a-z\d][a-z\d_.-]*\/[a-z\d][a-z\d_.-]*$/i.test(this.giteeRepo))) {
         throw new Error('Gitee 发行仓库尚未配置。');
@@ -223,8 +273,9 @@ class UpdateService {
         this.installKind === 'installed' ? selectInstallerAsset : selectPortableAsset;
       const endpoint = provider === 'gitee' ? `https://gitee.com/api/v5/repos/${this.giteeRepo}/releases` :
         `https://api.github.com/repos/${this.repo}/releases`;
-      const response = await this.request(`${endpoint}${preview ? '?per_page=100' : '/latest'}`, 'json', provider);
-      const release = preview ? (Array.isArray(response) ? response : [])
+      const completeGitee = provider === 'gitee' ? await this.selectCompleteGiteeRelease() : null;
+      const response = completeGitee ? null : await this.request(`${endpoint}${preview ? '?per_page=100' : '/latest'}`, 'json', provider);
+      const release = completeGitee ? completeGitee.release : preview ? (Array.isArray(response) ? response : [])
         .filter(item => !item.draft && parseVersion(item.tag_name) && selectAsset(item))
         .reduce((best, item) => !best || isNewerVersion(item.tag_name, best.tag_name) ? item : best, null) : response;
       const label = provider === 'gitee' ? 'Gitee' : 'GitHub';
@@ -248,7 +299,7 @@ class UpdateService {
           })
         };
       }
-      const selected = selectAsset(release);
+      const selected = completeGitee?.asset || selectAsset(release);
       const asset = selected ? { ...selected, source: provider } : null;
       if (!asset?.browser_download_url) {
         throw new Error(this.installKind === 'installed'
@@ -262,7 +313,7 @@ class UpdateService {
           throw new Error('Gitee 发行文件地址不匹配。');
         }
       }
-      const expectedDigest = await this.expectedDigest(release, asset, provider);
+      const expectedDigest = completeGitee?.expectedDigest || await this.expectedDigest(release, asset, provider);
       if (!expectedDigest) {
         throw new Error('最新 Release 缺少 SHA-256 校验信息，已拒绝自动下载。');
       }
@@ -347,6 +398,7 @@ class UpdateService {
     try {
       const hash = crypto.createHash('sha256');
       const segments = Array.isArray(asset.parts) ? asset.parts : [asset];
+      let receivedTotal = 0;
       const output = await fs.promises.open(partialPath, 'w');
       try {
         for (let index = 0; index < segments.length; index++) {
@@ -358,7 +410,7 @@ class UpdateService {
           const total = Math.max(0, Number(segments[index].size) || Number(response.headers.get('content-length')) || 0);
           let received = 0;
           for await (const value of Readable.fromWeb(response.body)) {
-            const chunk = Buffer.from(value); received += chunk.length; hash.update(chunk);
+            const chunk = Buffer.from(value); received += chunk.length; receivedTotal += chunk.length; hash.update(chunk);
             let offset = 0;
             while (offset < chunk.length) {
               const { bytesWritten } = await output.write(chunk, offset, chunk.length - offset);
@@ -374,6 +426,7 @@ class UpdateService {
       } finally {
         await output.close();
       }
+      if (Number(asset.size) > 0 && receivedTotal !== Number(asset.size)) throw new Error('更新文件总大小不完整。');
       const actualDigest = hash.digest('hex').toUpperCase();
       if (actualDigest !== normalizedDigest) {
         throw new Error('更新文件 SHA-256 校验失败，已拒绝安装。');
@@ -578,9 +631,11 @@ module.exports = {
   encodePowerShellCommand,
   isNewerVersion,
   schedulePortableReplacement,
+  selectGiteeInstallerAsset,
   selectPortableAsset,
   selectInstallerAsset,
   sha256File,
   shouldCheckForUpdates,
+  splitIndexFromText,
   versionParts
 };
