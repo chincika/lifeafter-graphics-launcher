@@ -141,6 +141,10 @@ function sync(mock, name, extra = {}) {
   const largeProbe=await sync(first,'large-probe').probePermissions(1048576);
   assert.equal(largeProbe.bytes,1048576);
   assert.equal(current.files.some(x=>x.name.startsWith('sync-permission-probe-')),false);
+  const probeSync=sync(first,'parallel-probes');
+  const parallelProbes=await Promise.all(Array.from({length:4},()=>probeSync.probePermissions(1024)));
+  assert.equal(parallelProbes.length,4);
+  assert.equal(current.files.some(x=>x.name.startsWith('sync-permission-probe-')),false);
   current.prerelease=false;
 
   const parallel=server({uploadDelayMs:5});

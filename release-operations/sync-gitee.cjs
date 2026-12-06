@@ -396,9 +396,18 @@ if (require.main === module) {
     const isProbe = process.env.SYNC_PROBE === 'true';
     const sync = new GiteeReleaseSync({ githubToken: process.env.GITHUB_TOKEN, giteeToken: process.env.GITEE_TOKEN,
       tempDir: path.join(process.env.RUNNER_TEMP || process.env.TEMP || '', 'lifeafter-gitee-sync'),
-      ...(isProbe ? { requestTimeoutMs: 60000, maxAttempts: 1 } : {}) });
-    const result = isProbe
-      ? await sync.probePermissions(Number(process.env.GITEE_PROBE_BYTES || 0)) : await sync.run(String(process.env.RELEASE_TAG || ''));
+      ...(isProbe ? { requestTimeoutMs: 120000, maxAttempts: 1 } : {}) });
+    let result;
+    if (isProbe) {
+      const count = Number(process.env.GITEE_PROBE_PARALLEL || 1);
+      if (!Number.isSafeInteger(count) || count < 1 || count > 4) throw new Error('Gitee 并行测试数量无效。');
+      const started = Date.now();
+      const outcomes = await Promise.allSettled(Array.from({ length: count },
+        () => sync.probePermissions(Number(process.env.GITEE_PROBE_BYTES || 0))));
+      const failure = outcomes.find(item => item.status === 'rejected');
+      if (failure) throw failure.reason;
+      result = { milliseconds: Date.now() - started, tests: outcomes.map(item => item.value) };
+    } else result = await sync.run(String(process.env.RELEASE_TAG || ''));
     console.log(JSON.stringify(result));
   })().catch(error => { console.error(error?.message || String(error)); process.exitCode = 1; });
 }
