@@ -2,7 +2,7 @@
 
 一个用于切换《明日之后》PC 端画质配置、帧率解锁、多开游戏并监控实例状态的 Windows 启动器。
 
-[下载 3.3.7 安装版（GitHub）](https://github.com/chincika/lifeafter-graphics-launcher/releases/latest) · [Gitee 发行页](https://gitee.com/byssfz04/lifeafter-graphics-launcher/releases)
+[下载 3.5.0 安装版（GitHub）](https://github.com/chincika/lifeafter-graphics-launcher/releases/latest) · [Gitee 发行页](https://gitee.com/byssfz04/lifeafter-graphics-launcher/releases)
 
 
 
@@ -38,12 +38,13 @@ GitHub 地址：https://github.com/chincika/lifeafter-graphics-launcher
 - “性能优先”会使用游戏官方 `Documents\bin\x64-3\lifeafter.exe` 通道启动；关闭后使用根目录 `lifeafter.exe`，单开与多开会保持同一选择。
 - 每次写入配置前自动备份，并保留默认 2K120 的恢复点。
 - 安装版将日志、启动记录、设置和设备配对保存在安装目录下的 `data`。
+- 支持签名热修复：兼容的后台和更新器小修复可在运行中生效，程序版本号不变；界面修复在下次创建窗口时生效。主程序核心和安装器变更仍需升级版本。
 - 每次启动都检查 GitHub 更新和签名公告。安装版的版本更新经用户确认后下载，通过 SHA-256 校验后执行升级。
 - 兼容 2026-07 游戏更新后的新增配置项：`dpi_resize_policy`、`player_super_low`。
 
 ## 使用方式
 
-前往 [GitHub 最新正式发行](https://github.com/chincika/lifeafter-graphics-launcher/releases/latest)，下载并运行 `LifeAfterLauncher-Setup-3.3.7.exe`，按提示选择安装目录。也可在启动器中选择 Gitee 更新源；[Gitee 发行页](https://gitee.com/byssfz04/lifeafter-graphics-launcher/releases)提供安装包分卷，启动器会自动下载、合并并校验。旧单文件版已停止维护，请使用安装版。首次启动会导入能够识别的旧设置和备份。
+前往 [GitHub 最新正式发行](https://github.com/chincika/lifeafter-graphics-launcher/releases/latest)，下载并运行 `LifeAfterLauncher-Setup-3.5.0.exe`，按提示选择安装目录。也可在启动器中选择 Gitee 更新源；[Gitee 发行页](https://gitee.com/byssfz04/lifeafter-graphics-launcher/releases)提供安装包分卷，启动器会自动下载、合并并校验。旧单文件版已停止维护，请使用安装版。首次启动会导入能够识别的旧设置和备份。
 
 ## 编译安装版
 
@@ -60,6 +61,6 @@ npm run installer
 
 ## 版本
 
-当前正式版为 v3.3.7。
+当前正式版为 v3.5.0。
 
 完整更新内容见 [CHANGELOG.md](CHANGELOG.md)。
