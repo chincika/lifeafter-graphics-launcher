@@ -15,4 +15,22 @@ function startRequiredChecks({ showCached, checkNotices, checkUpdates, pollPolic
   return { noticeCheck, updateCheck, timer };
 }
 
-module.exports = { startRequiredChecks };
+// Schedule the next check after the previous one finishes. ComponentHotfix
+// enforces its own minimum interval, so a separate interval started before the
+// first delayed check could otherwise be skipped for being a few seconds early.
+function startHotfixChecks({ check, intervalMs, initialDelayMs = 5000, schedule = setTimeout }) {
+  const run = async () => {
+    try {
+      await check();
+    } catch {
+      // A failed check must not prevent the next automatic attempt.
+    } finally {
+      schedule(run, intervalMs)?.unref?.();
+    }
+  };
+  const timer = schedule(run, initialDelayMs);
+  timer?.unref?.();
+  return timer;
+}
+
+module.exports = { startRequiredChecks, startHotfixChecks };

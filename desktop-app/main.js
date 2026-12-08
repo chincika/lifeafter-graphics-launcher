@@ -8,7 +8,8 @@ const {
   nativeImage,
   net,
   shell,
-  Tray
+  Tray,
+  utilityProcess
 } = require('electron');
 const { execFile } = require('node:child_process');
 const crypto = require('node:crypto');
@@ -25,7 +26,9 @@ const { HistoryStore } = require('./history-store');
 const { InstanceIdentity } = require('./instance-identity');
 const { prepareInstalledData } = require('./installed-data');
 const { InstalledUpdateConsent } = require('./installed-update-consent');
-const { ComponentHotfix, INTERVAL: COMPONENT_CHECK_INTERVAL } = require('./component-hotfix');
+const { ComponentHotfix, FEED_URL: COMPONENT_FEED_URL, GITEE_FEED_URL: COMPONENT_GITEE_FEED_URL,
+  UPDATER_FEED_URL, GITEE_UPDATER_FEED_URL, INTERVAL: COMPONENT_CHECK_INTERVAL } = require('./component-hotfix');
+const { LiveUpdateService } = require('./live-update-service');
 const COMPONENT_PUBLIC_KEY = require('./component-public-key');
 const { GameBackupMigration, gameBackupPaths } = require('./game-backup-migration');
 const { scheduleInstalledUpdate, waitForInstalledUpdateWorker } = require('./installer-update');
@@ -35,7 +38,7 @@ const { portableExecutablePath } = require('./portable-runtime');
 const { ProcessSchedulingService } = require('./process-scheduling');
 const { SettingsStore } = require('./settings-store');
 const { RemoteNotices, NOTICE_CHECK_INTERVAL_MS } = require('./remote-notices');
-const { startRequiredChecks } = require('./startup-checks');
+const { startRequiredChecks, startHotfixChecks } = require('./startup-checks');
 let remoteNotices = null;
 const SECURITY_BUILD = 4;
 let startupNoticeCheck = null;
@@ -85,6 +88,7 @@ let processSchedulingService = null;
 let lanServer = null;
 let updateService = null;
 let componentHotfix = null;
+let updaterHotfix = null;
 let gameBackupMigration = null;
 const installedUpdateConsent = new InstalledUpdateConsent();
 let updateCheckInFlight = null;
@@ -151,6 +155,30 @@ function backendDir() {
 
 function rendererDir() {
   return componentHotfix?.resolve('renderer') || path.join(__dirname, 'renderer');
+}
+
+function probeUpdaterHotfix(file, digest) {
+  return new Promise(resolve => {
+    let child;
+    try {
+      child = utilityProcess.fork(path.join(__dirname, 'updater-hotfix-probe.js'),
+        [file, path.join(app.getPath('userData'), 'updater-probe'), digest], { stdio: 'ignore' });
+    } catch { resolve(false); return; }
+    let finished = false;
+    const finish = ok => { if (finished) return; finished = true; clearTimeout(timer); resolve(ok); };
+    const timer = setTimeout(() => { try { child.kill(); } catch {} finish(false); }, 15000);
+    child.once('exit', code => finish(code === 0));
+    child.once('error', () => finish(false));
+  });
+}
+
+function updaterMaySwitch() {
+  return !updateCheckInFlight && !updateConsentInFlight && !updateInstallationScheduled &&
+    !pendingUpdate && !installedUpdateConsent.current();
+}
+
+function activatePendingUpdater() {
+  if (updaterHotfix && updateService?.activatePending) void updateService.activatePending().catch(() => {});
 }
 
 function prepareBackendRuntime() {
@@ -292,6 +320,7 @@ function publicUpdateState() {
     securityBuild: effectiveSecurityBuild(),
     lastInstallResult,
     components: componentHotfix?.publicState() || null,
+    updaterHotfixRevision: updateService?.active?.revision || 0,
     lastCheckedAt: Number(settings.lastUpdateCheckAt) || 0,
     automaticInstallSupported: Boolean(app.isPackaged && (installKind() === 'installed' || portableExecutablePath()))
   };
@@ -412,6 +441,7 @@ async function checkForUpdates({ manual = false, mandatory = false } = {}) {
     return await updateCheckInFlight;
   } finally {
     updateCheckInFlight = null;
+    activatePendingUpdater();
   }
 }
 
@@ -432,7 +462,7 @@ async function confirmInstalledUpdate() {
     const result = await installPendingUpdate();
     return { ...result, data: publicUpdateState() };
   })();
-  try { return await updateConsentInFlight; } finally { updateConsentInFlight = null; }
+  try { return await updateConsentInFlight; } finally { updateConsentInFlight = null; activatePendingUpdater(); }
 }
 
 async function activateGameRoot(root, source = 'manual') {
@@ -1178,6 +1208,7 @@ ipcMain.handle('launcher:set-update-source', (_event, source) => {
   updateService.updateState({ phase: 'idle', latestVersion: '', releaseUrl: '', releaseNotes: '',
     progress: 0, message: '尚未检查更新', error: '', activeSource: '' });
   broadcastUpdateState();
+  activatePendingUpdater();
   return { ok: true, data: publicUpdateState() };
 });
 
@@ -1306,7 +1337,12 @@ app.whenReady().then(async () => {
       publicKey: COMPONENT_PUBLIC_KEY,
       base: { backend: { sourceDir: bundledBackendDir(), assets: require('./runtime-assets-manifest.json').assets },
         renderer: { sourceDir: path.join(__dirname, 'renderer'), assets: require('./renderer-assets-manifest.json').assets } },
+      feedUrls: [COMPONENT_FEED_URL, COMPONENT_GITEE_FEED_URL], assetFallback: true,
       fetchImpl: (...args) => net.fetch(...args) });
+    updaterHotfix = new ComponentHotfix({ dataDir: app.getPath('userData'), currentVersion: app.getVersion(),
+      publicKey: COMPONENT_PUBLIC_KEY, profile: 'updater', base: { updater: { sourceDir: __dirname, assets: [] } },
+      feedUrls: [UPDATER_FEED_URL, GITEE_UPDATER_FEED_URL], assetFallback: true,
+      updaterHealthCheck: probeUpdaterHotfix, fetchImpl: (...args) => net.fetch(...args) });
   }
   remoteNotices = new RemoteNotices({ dataDir: app.getPath('userData'), publicKey: NOTICE_PUBLIC_KEY, currentVersion: app.getVersion(), fetchImpl: (...args) => net.fetch(...args) });
   cleanupUpdateCache(app.getPath('userData'), app.getVersion());
@@ -1316,14 +1352,16 @@ app.whenReady().then(async () => {
   const updateFetch = smokeUpdateScenario ? async url => {
     if (String(url).includes('api.github.com/repos/')) {
       const name = 'LifeAfterLauncher-Setup-9.0.0.exe';
-      return new Response(JSON.stringify({ tag_name: 'v9.0.0', html_url: 'https://example.invalid/release', body: 'isolated fixture',
+      const release = { tag_name: 'v9.0.0', html_url: 'https://example.invalid/release', body: 'isolated fixture',
         assets: [{ name, size: smokeUpdateBytes.length, digest: `sha256:${crypto.createHash('sha256').update(smokeUpdateBytes).digest('hex')}`,
-          browser_download_url: `https://fixture.invalid/${name}` }] }), { status: 200 });
+          browser_download_url: `https://fixture.invalid/${name}` }] };
+      // Prerelease clients query the release list instead of the latest endpoint.
+      return new Response(JSON.stringify(String(url).includes('?') ? [release] : release), { status: 200 });
     }
     smokeUpdateDownloads += 1;
     return new Response(smokeUpdateBytes, { status: 200 });
   } : (...args) => net.fetch(...args);
-  updateService = new UpdateService({
+  const updateOptions = {
     currentVersion: app.getVersion(),
     installKind: installKind(),
     repo: 'chincika/lifeafter-graphics-launcher',
@@ -1331,7 +1369,18 @@ app.whenReady().then(async () => {
     dataDir: app.getPath('userData'),
     fetchImpl: updateFetch,
     onStateChanged: broadcastUpdateState
-  });
+  };
+  updateService = updaterHotfix ? new LiveUpdateService({ UpdateService, options: updateOptions,
+    canSwitch: updaterMaySwitch, probe: probeUpdaterHotfix,
+    beginTrial: candidate => updaterHotfix.beginUpdaterTrial(candidate),
+    finishTrial: candidate => updaterHotfix.finishUpdaterTrial(candidate),
+    reject: candidate => {
+      const record = updaterHotfix.state.active?.updater;
+      if (record?.sequence === candidate.sequence && record.directory === candidate.directory) updaterHotfix.rejectUpdater();
+    } }) : new UpdateService(updateOptions);
+  if (updaterHotfix) {
+    try { void updateService.schedule(updaterHotfix.updaterCandidate()).catch(() => {}); } catch {}
+  }
   historyStore = new HistoryStore(path.join(app.getPath('userData'), 'history'));
   monitorService = new MonitorService({
     capture: captureInstances,
@@ -1392,8 +1441,15 @@ app.whenReady().then(async () => {
         }
         broadcastUpdateState();
       }).catch(() => {});
-      setTimeout(checkComponents, 5000).unref();
-      setInterval(checkComponents, COMPONENT_CHECK_INTERVAL).unref();
+      startHotfixChecks({ check: checkComponents, intervalMs: COMPONENT_CHECK_INTERVAL });
+    }
+    if (updaterHotfix) {
+      const checkUpdaterHotfix = () => updaterHotfix.check().then(async result => {
+        if (!result?.ok) return;
+        await updateService.schedule(updaterHotfix.updaterCandidate());
+        broadcastUpdateState();
+      }).catch(() => {});
+      startHotfixChecks({ check: checkUpdaterHotfix, intervalMs: COMPONENT_CHECK_INTERVAL });
     }
     startRequiredChecks({
       showCached: notifyActiveNotices,

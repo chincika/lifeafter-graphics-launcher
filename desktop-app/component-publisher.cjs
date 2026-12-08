@@ -6,23 +6,23 @@ const path = require('node:path');
 const trustedKey = require('./component-public-key');
 const { verifyEnvelope } = require('./component-hotfix');
 
-function createEnvelope(payload, privatePem, expectedPublicKey) {
+function createEnvelope(payload, privatePem, expectedPublicKey, profile = 'components') {
   const key = crypto.createPrivateKey(privatePem);
   const actual = crypto.createPublicKey(key).export({ type: 'spki', format: 'der' });
   const expected = crypto.createPublicKey(expectedPublicKey).export({ type: 'spki', format: 'der' });
   if (!actual.equals(expected)) throw new Error('签名私钥与启动器内置的组件公钥不匹配。');
   const bytes = Buffer.isBuffer(payload) ? payload : Buffer.from(payload);
   const envelope = { payload: bytes.toString('base64'), signature: crypto.sign(null, bytes, key).toString('base64') };
-  verifyEnvelope(envelope, expectedPublicKey);
+  verifyEnvelope(envelope, expectedPublicKey, profile);
   return envelope;
 }
 
 function main() {
-  const [draftPath, keyPath, assetsDir, outputPath] = process.argv.slice(2);
-  if (!draftPath || !keyPath || !assetsDir || !outputPath) throw new Error('用法：node component-publisher.cjs 清单.json 私钥.pem 资产目录 输出.json');
+  const [draftPath, keyPath, assetsDir, outputPath, profile = 'components'] = process.argv.slice(2);
+  if (!draftPath || !keyPath || !assetsDir || !outputPath) throw new Error('用法：node component-publisher.cjs 清单.json 私钥.pem 资产目录 输出.json [components|updater]');
   const payload = fs.readFileSync(draftPath);
-  const envelope = createEnvelope(payload, fs.readFileSync(keyPath), trustedKey);
-  const feed = verifyEnvelope(envelope, trustedKey).feed;
+  const envelope = createEnvelope(payload, fs.readFileSync(keyPath), trustedKey, profile);
+  const feed = verifyEnvelope(envelope, trustedKey, profile).feed;
   for (const component of feed.components) for (const item of component.files || []) {
     const name = new URL(item.url).pathname.split('/').pop();
     const file = path.join(path.resolve(assetsDir), name);

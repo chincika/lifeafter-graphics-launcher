@@ -9,11 +9,15 @@ const { isNewerVersion } = require('./update-service');
 
 const run = promisify(execFile);
 const FEED_URL = 'https://github.com/chincika/lifeafter-graphics-launcher/releases/download/launcher-components/components.json';
+const UPDATER_FEED_URL = 'https://github.com/chincika/lifeafter-graphics-launcher/releases/download/launcher-components/updater.json';
+const GITEE_FEED_URL = 'https://gitee.com/byssfz04/lifeafter-graphics-launcher/releases/download/launcher-components/components.json';
+const GITEE_UPDATER_FEED_URL = 'https://gitee.com/byssfz04/lifeafter-graphics-launcher/releases/download/launcher-components/updater.json';
+const GITEE_ASSET_ROOT = 'https://gitee.com/byssfz04/lifeafter-graphics-launcher/releases/download/launcher-components/';
 const ASSET_PREFIX = '/chincika/lifeafter-graphics-launcher/releases/download/launcher-components/';
 const MAX_FEED = 256 * 1024;
 const MAX_ASSET = 80 * 1024 * 1024;
 const MAX_TOTAL = 180 * 1024 * 1024;
-const INTERVAL = 6 * 60 * 60 * 1000;
+const INTERVAL = 15 * 60 * 1000;
 
 function digest(bytes) { return crypto.createHash('sha256').update(bytes).digest('hex').toUpperCase(); }
 function fileDigest(file) { return digest(fs.readFileSync(file)); }
@@ -25,6 +29,7 @@ function safeName(name) {
   return name;
 }
 function allowedName(kind, name) {
+  if (kind === 'updater') return name === 'update-service.js';
   return kind === 'backend'
     ? /^(LifeAfterBackend\.exe|[A-Za-z0-9._-]+\.dll|fps-patches\/[A-Za-z0-9._-]+\.(?:bin|json))$/i.test(name)
     : /^(?:[A-Za-z0-9._-]+\.(?:html|js|css)|assets\/[A-Za-z0-9._-]+\.(?:png|jpg|jpeg|webp|svg|ico)|remote\/[A-Za-z0-9._-]+\.(?:html|js|css))$/i.test(name);
@@ -43,16 +48,19 @@ function decodeBase64(value, max) {
   if (bytes.length > max || bytes.toString('base64').replace(/=+$/, '') !== value.replace(/=+$/, '')) throw new Error('组件签名格式无效。');
   return bytes;
 }
-function verifyEnvelope(envelope, publicKey) {
+function verifyEnvelope(envelope, publicKey, profile = 'components') {
+  if (!['components', 'updater'].includes(profile)) throw new Error('组件通道无效。');
   const payload = decodeBase64(envelope?.payload, MAX_FEED);
   const signature = decodeBase64(envelope?.signature, 64);
   if (signature.length !== 64 || !crypto.verify(null, payload, publicKey, signature)) throw new Error('组件签名无效。');
   const feed = JSON.parse(payload.toString('utf8'));
-  if (feed.kind !== 'lifeafter-component-feed' || feed.schema !== 1 || !Number.isSafeInteger(feed.sequence) || feed.sequence < 1 ||
-      !Array.isArray(feed.components) || feed.components.length < 1 || feed.components.length > 2) throw new Error('组件清单无效。');
+  const kind = profile === 'updater' ? 'lifeafter-updater-feed' : 'lifeafter-component-feed';
+  const allowedIds = profile === 'updater' ? ['updater'] : ['backend', 'renderer'];
+  if (feed.kind !== kind || feed.schema !== 1 || !Number.isSafeInteger(feed.sequence) || feed.sequence < 1 ||
+      !Array.isArray(feed.components) || feed.components.length < 1 || feed.components.length > allowedIds.length) throw new Error('组件清单无效。');
   const ids = new Set(); let total = 0;
   for (const component of feed.components) {
-    if (!['backend', 'renderer'].includes(component.id) || ids.has(component.id) ||
+    if (!allowedIds.includes(component.id) || ids.has(component.id) ||
         !Number.isSafeInteger(component.revision) || component.revision < 1 ||
         !/^\d+\.\d+\.\d+$/.test(component.minVersion || '') || !/^\d+\.\d+\.\d+$/.test(component.maxVersion || '') ||
         isNewerVersion(component.minVersion, component.maxVersion) || !['apply', 'disable'].includes(component.action)) throw new Error('组件版本信息无效。');
@@ -66,11 +74,13 @@ function verifyEnvelope(envelope, publicKey) {
       continue;
     }
     if (!Array.isArray(component.files) || component.files.length < 1 || component.files.length > 40) throw new Error('组件文件清单无效。');
+    if (component.id === 'updater' && (component.files.length !== 1 || component.files[0]?.name !== 'update-service.js')) throw new Error('更新器组件清单无效。');
     const names = new Set();
     for (const item of component.files) {
       const name = safeName(item.name), lower = name.toLowerCase();
       if (!allowedName(component.id, name) || names.has(lower) || !/^[a-f0-9]{64}$/i.test(String(item.sha256 || '')) ||
           !Number.isSafeInteger(item.size) || item.size < 1 || item.size > MAX_ASSET || !validAssetUrl(item.url)) throw new Error('组件文件信息无效。');
+      if (component.id === 'updater' && item.size > 8 * 1024 * 1024) throw new Error('更新器组件过大。');
       names.add(lower); total += item.size;
       if (total > MAX_TOTAL) throw new Error('组件文件总量超过限制。');
     }
@@ -110,8 +120,14 @@ async function defaultHealthCheck(dir) {
 }
 
 class ComponentHotfix {
-  constructor({ dataDir, currentVersion, publicKey, base, fetchImpl = fetch, healthCheck = defaultHealthCheck, now = Date.now }) {
-    this.root = path.resolve(dataDir, 'components');
+  constructor({ dataDir, currentVersion, publicKey, base, fetchImpl = fetch, healthCheck = defaultHealthCheck,
+    updaterHealthCheck = async () => false, profile = 'components', feedUrls, assetFallback = false, now = Date.now }) {
+    if (!['components', 'updater'].includes(profile)) throw new Error('组件通道无效。');
+    this.profile = profile;
+    this.feedUrls = feedUrls || [profile === 'updater' ? UPDATER_FEED_URL : FEED_URL];
+    this.assetFallback = assetFallback;
+    this.updaterHealthCheck = updaterHealthCheck;
+    this.root = path.resolve(dataDir, profile === 'updater' ? 'updater-hotfix' : 'components');
     this.versions = path.join(this.root, 'versions');
     this.stateFile = path.join(this.root, 'state.json');
     this.currentVersion = currentVersion; this.publicKey = publicKey; this.base = base;
@@ -122,8 +138,17 @@ class ComponentHotfix {
     try {
       const saved = JSON.parse(fs.readFileSync(this.stateFile, 'utf8'));
       if (saved.schema === 1 && Number.isSafeInteger(saved.highestSequence) && saved.highestSequence >= 0 &&
-          typeof saved.active === 'object' && typeof saved.previous === 'object') this.state = saved;
+          saved.active && typeof saved.active === 'object' && saved.previous && typeof saved.previous === 'object') this.state = saved;
     } catch {}
+    if (this.profile === 'updater' && this.state.trial) {
+      const record = this.state.active?.updater;
+      if (record && record.sequence === this.state.trial.sequence && record.directory === this.state.trial.directory) {
+        try { this.rejectUpdater(); } catch { this.state.active = { ...this.state.active }; delete this.state.active.updater; }
+      } else {
+        const next = { ...this.state }; delete next.trial;
+        try { this.save(next); } catch { this.state = next; }
+      }
+    }
   }
   save(state) {
     fs.mkdirSync(this.root, { recursive: true });
@@ -139,7 +164,7 @@ class ComponentHotfix {
   validateRecord(kind, record) {
     if (!record || record.action !== 'apply' || record.baseVersion !== this.currentVersion ||
         !new RegExp(`^${kind}-[0-9]+-[a-f0-9]{16}$`).test(String(record.directory || ''))) throw new Error('组件记录无效。');
-    const { feed } = verifyEnvelope(record.envelope, this.publicKey);
+    const { feed } = verifyEnvelope(record.envelope, this.publicKey, this.profile);
     const component = feed.components.find(item => item.id === kind && item.revision === record.revision && item.action === 'apply');
     if (!component || feed.sequence !== record.sequence || !compatible(component, this.currentVersion)) throw new Error('组件不适用于当前版本。');
     for (const parent of [this.root, this.versions]) {
@@ -171,6 +196,45 @@ class ComponentHotfix {
       return fallback;
     }
   }
+  rejectUpdater() {
+    if (this.profile !== 'updater') throw new Error('只有更新器通道支持运行时回退。');
+    const record = this.state.active?.updater;
+    if (!record) return false;
+    const previous = this.state.previous?.updater;
+    let fallback = null;
+    try { if (previous?.action === 'apply') { this.validateRecord('updater', previous); fallback = previous; } } catch {}
+    const active = { ...this.state.active }, prior = { ...this.state.previous };
+    if (fallback) active.updater = fallback; else delete active.updater;
+    delete prior.updater;
+    const next = { ...this.state, active, previous: prior,
+      blocked: { ...this.state.blocked, updater: record.sequence } };
+    delete next.trial;
+    this.save(next);
+    this.status = { state: 'rollback', message: '更新器热修复未通过运行检查，已回退。', lastCheckedAt: this.now() };
+    return true;
+  }
+  updaterCandidate() {
+    if (this.profile !== 'updater') throw new Error('组件通道无效。');
+    const dir = this.resolve('updater');
+    if (!dir) return null;
+    const record = this.state.active.updater;
+    const { feed } = verifyEnvelope(record.envelope, this.publicKey, this.profile);
+    const component = feed.components.find(item => item.id === 'updater' && item.revision === record.revision && item.action === 'apply');
+    if (!component) throw new Error('更新器组件记录无效。');
+    return { file: path.join(dir, 'update-service.js'), sha256: component.files[0].sha256.toUpperCase(),
+      revision: record.revision, sequence: record.sequence, directory: record.directory };
+  }
+  beginUpdaterTrial(candidate) {
+    const record = this.state.active?.updater;
+    if (this.profile !== 'updater' || !record || record.sequence !== candidate?.sequence || record.directory !== candidate.directory) throw new Error('更新器组件已改变。');
+    this.save({ ...this.state, trial: { sequence: record.sequence, directory: record.directory } });
+  }
+  finishUpdaterTrial(candidate) {
+    const trial = this.state.trial;
+    if (!trial || trial.sequence !== candidate?.sequence || trial.directory !== candidate.directory) throw new Error('更新器试运行状态已改变。');
+    const next = { ...this.state }; delete next.trial;
+    this.save(next);
+  }
   securityBuild() {
     // A local record cannot grant a policy exception on its own: the active
     // component must still pass its signature, compatibility and file checks.
@@ -184,7 +248,7 @@ class ComponentHotfix {
   }
   removeOwnedDirectory(dir) {
     const root = path.resolve(this.versions), target = path.resolve(dir);
-    if (path.dirname(target) !== root || !/^(?:\.stage-[a-f0-9]{16}|(?:backend|renderer)-[0-9]+-[a-f0-9]{16})$/.test(path.basename(target))) throw new Error('组件临时目录无效。');
+    if (path.dirname(target) !== root || !/^(?:\.stage-[a-f0-9]{16}|(?:backend|renderer|updater)-[0-9]+-[a-f0-9]{16})$/.test(path.basename(target))) throw new Error('组件临时目录无效。');
     try {
       const stat = fs.lstatSync(target);
       const relative = path.relative(fs.realpathSync(root), fs.realpathSync(target));
@@ -193,22 +257,39 @@ class ComponentHotfix {
     } catch (error) { if (error.code !== 'ENOENT') throw error; }
   }
   async download(item, dest) {
-    const response = await this.fetch(item.url, { redirect: 'follow', signal: AbortSignal.timeout(120000), cache: 'no-store' });
-    if (!response.ok || !response.body) throw new Error(`组件下载失败：HTTP ${response.status}`);
-    const temp = `${dest}.download`;
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
-    const fd = fs.openSync(temp, 'wx'); let size = 0; const hash = crypto.createHash('sha256');
-    try {
-      for await (const chunk of response.body) {
-        const bytes = Buffer.from(chunk); size += bytes.length;
-        if (size > item.size || size > MAX_ASSET) throw new Error('组件文件长度不符。');
-        hash.update(bytes);
-        let offset = 0;
-        while (offset < bytes.length) offset += fs.writeSync(fd, bytes, offset, bytes.length - offset);
+    const urls = [item.url];
+    if (this.assetFallback) urls.push(`${GITEE_ASSET_ROOT}${new URL(item.url).pathname.slice(ASSET_PREFIX.length)}`);
+    let lastError;
+    for (const url of urls) {
+      const temp = `${dest}.download`; let opened = false;
+      try {
+        const response = await this.fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(120000), cache: 'no-store' });
+        if (!response.ok || !response.body) throw new Error(`组件下载失败：HTTP ${response.status}`);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        const fd = fs.openSync(temp, 'wx'); opened = true;
+        let size = 0; const hash = crypto.createHash('sha256');
+        try {
+          for await (const chunk of response.body) {
+            const bytes = Buffer.from(chunk); size += bytes.length;
+            if (size > item.size || size > MAX_ASSET) throw new Error('组件文件长度不符。');
+            hash.update(bytes);
+            let offset = 0;
+            while (offset < bytes.length) {
+              const written = fs.writeSync(fd, bytes, offset, bytes.length - offset);
+              if (!written) throw new Error('组件文件写入失败。');
+              offset += written;
+            }
+          }
+        } finally { fs.closeSync(fd); }
+        if (size !== item.size || hash.digest('hex').toUpperCase() !== item.sha256.toUpperCase()) throw new Error('组件文件摘要不匹配。');
+        fs.renameSync(temp, dest);
+        return;
+      } catch (error) {
+        lastError = error;
+        if (opened) try { fs.unlinkSync(temp); } catch {}
       }
-    } finally { fs.closeSync(fd); }
-    if (size !== item.size || hash.digest('hex').toUpperCase() !== item.sha256.toUpperCase()) throw new Error('组件文件摘要不匹配。');
-    fs.renameSync(temp, dest);
+    }
+    throw lastError || new Error('组件下载失败。');
   }
   async stage(component, envelope, sequence) {
     fs.mkdirSync(this.versions, { recursive: true });
@@ -236,6 +317,7 @@ class ComponentHotfix {
       fs.renameSync(stage, finalDir); moved = true;
       this.validateRecord(component.id, record);
       if (component.id === 'backend' && !await this.healthCheck(finalDir)) throw new Error('后台组件自检失败。');
+      if (component.id === 'updater' && !await this.updaterHealthCheck(path.join(finalDir, 'update-service.js'), component.files[0].sha256)) throw new Error('更新器组件自检失败。');
       accepted = true;
       return record;
     } finally { if (!accepted) this.removeOwnedDirectory(moved ? finalDir : stage); }
@@ -247,17 +329,30 @@ class ComponentHotfix {
     this.inFlight = (async () => {
       const staged = []; let saved = false;
       try {
-        const response = await this.fetch(FEED_URL, { signal: AbortSignal.timeout(12000), cache: 'no-store' });
-        if (response.status === 404) { this.status = { state: 'current', message: '暂无组件修复。', lastCheckedAt: this.now() }; return { ok: true, noFeed: true }; }
-        if (!response.ok || !response.body) throw new Error(`组件检查失败：HTTP ${response.status}`);
-        const chunks = []; let size = 0;
-        for await (const chunk of response.body) { size += chunk.length; if (size > MAX_FEED * 2) throw new Error('组件清单过大。'); chunks.push(Buffer.from(chunk)); }
-        const envelope = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-        const { feed, payloadHash } = verifyEnvelope(envelope, this.publicKey);
-        if (feed.sequence < this.state.highestSequence || (feed.sequence === this.state.highestSequence && this.state.payloadHash !== payloadHash)) throw new Error('组件清单序号回退或冲突。');
+        let envelope, feed, payloadHash, lastError, missing = 0;
+        for (const url of this.feedUrls) {
+          try {
+            const response = await this.fetch(url, { signal: AbortSignal.timeout(12000), cache: 'no-store' });
+            if (response.status === 404) { missing++; continue; }
+            if (!response.ok || !response.body) throw new Error(`组件检查失败：HTTP ${response.status}`);
+            const chunks = []; let size = 0;
+            for await (const chunk of response.body) { size += chunk.length; if (size > MAX_FEED * 2) throw new Error('组件清单过大。'); chunks.push(Buffer.from(chunk)); }
+            const candidate = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            const verified = verifyEnvelope(candidate, this.publicKey, this.profile);
+            if (verified.feed.sequence < this.state.highestSequence || (verified.feed.sequence === this.state.highestSequence && this.state.payloadHash !== verified.payloadHash)) throw new Error('组件清单序号回退或冲突。');
+            envelope = candidate; feed = verified.feed; payloadHash = verified.payloadHash;
+            break;
+          } catch (error) { lastError = error; }
+        }
+        if (!feed) {
+          if (missing === this.feedUrls.length) { this.status = { state: 'current', message: '暂无组件修复。', lastCheckedAt: this.now() }; return { ok: true, noFeed: true }; }
+          throw lastError || new Error('组件检查失败。');
+        }
         const active = { ...this.state.active }, previous = { ...this.state.previous }; const changed = [];
+        const blocked = { ...this.state.blocked };
         for (const component of feed.components) {
           if (!compatible(component, this.currentVersion)) continue;
+          if (blocked[component.id] === feed.sequence) continue;
           const prior = active[component.id];
           if (prior && component.revision < prior.revision) throw new Error('组件修订号回退。');
           if (prior && component.revision === prior.revision && prior.baseVersion === this.currentVersion) {
@@ -267,9 +362,10 @@ class ComponentHotfix {
           previous[component.id] = prior || null;
           if (component.action === 'disable') active[component.id] = { action: 'disable', revision: component.revision, sequence: feed.sequence, baseVersion: this.currentVersion, envelope };
           else { active[component.id] = await this.stage(component, envelope, feed.sequence); staged.push(active[component.id].directory); }
+          delete blocked[component.id];
           changed.push(component.id);
         }
-        this.save({ schema: 1, highestSequence: feed.sequence, payloadHash, active, previous });
+        this.save({ schema: 1, highestSequence: feed.sequence, payloadHash, active, previous, blocked });
         saved = true;
         this.status = { state: changed.length ? 'updated' : 'current', message: changed.length ? '组件修复已验证并应用。' : '组件已是最新。', lastCheckedAt: this.now(), changed };
         return { ok: true, changed };
@@ -283,4 +379,4 @@ class ComponentHotfix {
   }
 }
 
-module.exports = { ComponentHotfix, verifyEnvelope, FEED_URL, INTERVAL };
+module.exports = { ComponentHotfix, verifyEnvelope, FEED_URL, GITEE_FEED_URL, UPDATER_FEED_URL, GITEE_UPDATER_FEED_URL, INTERVAL };

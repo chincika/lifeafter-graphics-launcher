@@ -7,7 +7,7 @@
   "license": "MIT",
   "scripts": {
     "start": "electron .",
-    "test": "node startup-checks.test.js && node history-store.test.js && node background-services.test.js && node game-installations-store.test.js && node process-scheduling.test.js && node super-extreme.test.js && node installed-backend-paths.test.js && node portable-runtime.test.js && node runtime-assets.test.js && node installed-data.test.js && node game-backup-migration.test.js && node remote-notices.test.js && node instance-identity.test.js && node update-service.test.js && node gitee-update.test.js && node gitee-release-selection.test.js && node gitee-web-release.test.js && node gitee-split.test.js && node gitee-sync.test.js && node installed-update-consent.test.js && node component-hotfix.test.js && node component-hotfix-live.test.js && node installer-update.test.js",
+    "test": "node startup-checks.test.js && node history-store.test.js && node background-services.test.js && node game-installations-store.test.js && node process-scheduling.test.js && node super-extreme.test.js && node installed-backend-paths.test.js && node portable-runtime.test.js && node runtime-assets.test.js && node installed-data.test.js && node game-backup-migration.test.js && node remote-notices.test.js && node instance-identity.test.js && node update-service.test.js && node gitee-update.test.js && node gitee-release-selection.test.js && node gitee-web-release.test.js && node gitee-split.test.js && node gitee-sync.test.js && node gitee-hotfix-sync.test.js && node hotfix-publisher.test.js && node installed-update-consent.test.js && node component-hotfix.test.js && node component-hotfix-live.test.js && node updater-hotfix.test.js && node installer-update.test.js",
     "pack": "electron-builder --dir",
     "preportable": "node build-renderer-manifest.cjs && npm test",
     "portable": "electron-builder --config electron-builder.portable.cjs",
@@ -31,6 +31,8 @@
       "installed-update-consent.js",
       "component-public-key.js",
       "component-hotfix.js",
+      "live-update-service.js",
+      "updater-hotfix-probe.js",
       "installer-update.js",
       "lan-status-server.js",
       "monitor-service.js",
