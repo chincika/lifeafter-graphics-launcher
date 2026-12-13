@@ -239,11 +239,12 @@ internal sealed partial class NativeFpsTool
         try { records = AdaptiveReadFunctions(module); }
         catch (InvalidDataException) { return; }
         var byName = records.ToLookup(r => r.Name, StringComparer.Ordinal);
-        foreach (int profile in onlyProfile >= 0 ? new[] { onlyProfile } : new[] { AdaptiveCurrentFunctions, AdaptiveBrokenCurrentFunctions, AdaptiveLegacyFunctions })
+        foreach (int profile in onlyProfile >= 0 ? new[] { onlyProfile } : new[] { AdaptiveCurrentFunctions, AdaptiveBrokenCurrentFunctions, AdaptiveIdleFrameFunctions, AdaptiveLegacyFunctions })
         {
             var groups = AdaptiveTemplates(module.Name, profile).ToLookup(t => t.Name, StringComparer.Ordinal);
             foreach (int state in new[] { 0, 1 })
             {
+                if (profile == AdaptiveIdleFrameFunctions && onlyProfile < 0 && state == 0) continue;
                 Dictionary<string, AdaptiveTemplate> matches = new Dictionary<string, AdaptiveTemplate>(StringComparer.Ordinal);
                 foreach (var group in groups)
                 {

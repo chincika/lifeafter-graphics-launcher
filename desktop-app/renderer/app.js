@@ -10,7 +10,7 @@ const presets = {
   '900p 60': { label: '900p', resolution: '1600 × 900', fps: '60 FPS', tone: '均衡画质' },
   '720p 60': { label: '720p', resolution: '1280 × 720', fps: '60 FPS', tone: '流畅画质' },
   '540p 60': { label: '540p', resolution: '960 × 540', fps: '60 FPS', tone: '流畅画质' },
-  '540p 25': { label: '540p', resolution: '960 × 540', fps: '25 FPS', tone: '最低负载' }
+  '540p 25': { label: '540p', name: '挂机画质', resolution: '960 × 540', fps: '5 FPS', tone: '最低负载', idle: true }
 };
 
 let lastDetail = '';
@@ -343,6 +343,15 @@ async function saveProcessPolicy() {
 }
 
 function setActivity(message, detail = '', kind = 'success') {
+  if (kind === 'error' && typeof detail === 'string') {
+    // execFile includes stderr a second time after the full backend command.
+    const first = detail.split(/\r?\n/, 1)[0].trim();
+    if (/^InvalidDataException[：:]/.test(first) && /帧率|高帧/.test(first)) {
+      detail = first.replace(/^InvalidDataException[：:]\s*/, '');
+      if (detail.includes('官方客户端修复游戏文件')) message = '请使用官方客户端修复游戏文件';
+      else if (detail.includes('点击“恢复官方帧率”')) message = '请先在“帧率解锁”中恢复官方帧率';
+    }
+  }
   const now = new Date();
   $('#activityTime').textContent = now.toLocaleTimeString('zh-CN', { hour12: false });
   $('#activityMessage').textContent = message;
@@ -695,7 +704,9 @@ function applyGameRootResult(result) {
   nativeFpsStatus = null;
   loadNativeFpsStatus(true);
   const match = String(result.summary || '').match(/当前档位：([^/]+)/);
-  if (match && presets[match[1].trim()]) updatePreset(match[1].trim());
+  const savedPreset = match?.[1].trim();
+  const presetId = savedPreset === '挂机画质' ? '540p 25' : savedPreset;
+  if (presets[presetId]) updatePreset(presetId);
 }
 
 async function addGameInstallation() {
@@ -798,12 +809,21 @@ function setBusy(value, activeButton) {
 }
 
 function fpsPresentation(preset) {
+  if (preset.idle) {
+    if (nativeFpsStatus?.state === 'native' && nativeFpsStatus.idleFrameAvailable && !nativeFpsStatus.updatePending) {
+      return { title: '5 FPS', detail: '游戏内 5 FPS' };
+    }
+    return { title: '25 FPS', detail: '启用游戏内 5 FPS 后切换' };
+  }
   if (preset.superExtreme) {
     if (!nativeFpsStatus) return { title: '最高 360 FPS', detail: '未启用游戏内四档时为 120 FPS' };
     if (nativeFpsStatus.state === 'native' && !nativeFpsStatus.updatePending) {
       return { title: '360 FPS', detail: '配置 360 FPS' };
     }
-    if (nativeFpsStatus.state === 'partial') return { title: '需先恢复', detail: '帧率包体操作未完成' };
+    if (nativeFpsStatus.state === 'partial') {
+      if (nativeFpsNeedsOfficialRepair(nativeFpsStatus)) return { title: '需要修复', detail: '请用官方客户端修复游戏文件' };
+      return { title: '需先恢复', detail: '请先恢复官方帧率' };
+    }
     return { title: '120 FPS', detail: '未启用四档，配置 120 FPS' };
   }
   const native120 = preset.fps === '120 FPS';
@@ -872,7 +892,7 @@ function renderPlanRows() {
     const scheduling = processPolicySummary(processPolicyForPreset(row.preset));
     return `<div class="plan-row">
       <span class="row-icon">${icon('monitor')}</span>
-      <span class="plan-name"><b>${row.name}</b><small>${escapeHtml(row.preset)} · ${info.tone} · ${escapeHtml(scheduling)}</small></span>
+      <span class="plan-name"><b>${row.name}</b><small>${escapeHtml(info.name || row.preset)} · ${info.tone} · ${escapeHtml(scheduling)}</small></span>
       <span class="plan-meta">${info.resolution}</span>
       <span class="plan-meta">${escapeHtml(fpsPresentation(info).detail)}</span>
       <button class="row-run" data-run-index="${index}" aria-label="启动${row.name}">${icon('play')}</button>
@@ -1294,7 +1314,7 @@ async function runMultiLaunch() {
   const mode = $('#multiMode').value;
   const accepted = await confirmDialog(
     '启动多开方案',
-    `将启动 1 个主号（${mainPreset}）和 ${count} 个小号（${idlePreset}）。\n每个窗口之间将${mode === 'manual' ? '等待你确认' : `等待 ${waitSeconds} 秒`}。`,
+    `将启动 1 个主号（${mainPreset}）和 ${count} 个小号（${presets[idlePreset]?.name || idlePreset}）。\n每个窗口之间将${mode === 'manual' ? '等待你确认' : `等待 ${waitSeconds} 秒`}。`,
     '开始启动'
   );
   if (!accepted) return;
@@ -1302,7 +1322,7 @@ async function runMultiLaunch() {
   setBusy(true, $('#multiLaunchButton'));
   const sequence = [mainPreset, ...Array(count).fill(idlePreset)];
   for (let index = 0; index < sequence.length; index++) {
-    setActivity(`正在启动窗口 ${index + 1}/${sequence.length} · ${sequence[index]}`);
+    setActivity(`正在启动窗口 ${index + 1}/${sequence.length} · ${presets[sequence[index]]?.name || sequence[index]}`);
     const result = await window.launcher.applyPreset(
       sequence[index],
       true,
@@ -1517,17 +1537,38 @@ async function loadFpsStatus(silent = false) {
   }
 }
 
+const nativeFpsRestoreStates = ['native', 'prototype', 'partial'];
+
+function nativeFpsNeedsOfficialRepair(status) {
+  // Official packages can still need a settings-only repair without a backup.
+  return status?.restoreAvailable === false && nativeFpsRestoreStates.includes(status.state);
+}
+
+function nativeFpsStatusDetail(status) {
+  if (status.updatePending) return '请先完成游戏更新并退出更新器，然后刷新状态。';
+  if (status.relocatedRecovery && status.gameRunning) return '已找到匹配备份。请退出游戏和官方启动器，刷新后恢复官方帧率。';
+  if (nativeFpsNeedsOfficialRepair(status)) {
+    return status.gameRunning
+      ? '请退出游戏，再用官方客户端修复游戏文件。'
+      : '请用官方客户端修复游戏文件，然后刷新状态。';
+  }
+  return status.gameRunning ? '请先退出游戏和官方启动器，再安装或恢复。' : status.message;
+}
+
 function syncNativeFpsActionAvailability() {
   const state = nativeFpsStatus?.state;
   const stopped = nativeFpsStatus && !nativeFpsStatus.gameRunning && !nativeFpsStatus.updatePending;
   const canFollow = state === 'native' && nativeFpsStatus?.followAvailable === true;
-  $('#applyNativeFps').textContent = canFollow ? '开启游戏更新提醒' : '启用 / 重新适配';
+  const canUpgradeIdle = state === 'native' && nativeFpsStatus?.idleFrameUpgradeAvailable === true;
+  $('#applyNativeFps').textContent = canUpgradeIdle ? '启用游戏内 5 FPS'
+    : canFollow ? '开启游戏更新提醒' : '启用 / 重新适配';
   $('#applyNativeFps').disabled = busy || nativeFpsStatusLoading || !stopped ||
-    (!canFollow && !['official', 'prototype'].includes(state)) || nativeFpsStatus?.applyAvailable === false;
+    (!canFollow && !canUpgradeIdle && !['official', 'prototype'].includes(state)) || nativeFpsStatus?.applyAvailable === false;
   $('#restoreNativeFps').disabled = busy || nativeFpsStatusLoading || !stopped ||
-    !['native', 'prototype', 'partial'].includes(state) || nativeFpsStatus?.restoreAvailable === false;
+    !nativeFpsRestoreStates.includes(state) || nativeFpsStatus?.restoreAvailable === false;
   $('#repairNativeFpsStartup').disabled = busy || nativeFpsStatusLoading ||
-    nativeFpsStatus?.gameRunning === true || nativeFpsStatus?.updatePending === true;
+    nativeFpsStatus?.gameRunning === true || nativeFpsStatus?.updatePending === true ||
+    nativeFpsNeedsOfficialRepair(nativeFpsStatus);
   $('#refreshNativeFps').disabled = busy || nativeFpsStatusLoading;
 }
 
@@ -1545,13 +1586,14 @@ function renderNativeFpsStatus(status) {
     $('#nativeFpsBackupPath').textContent = '备份路径以当前安装模式为准。';
   } else {
     const state = nativeFpsStatus.state;
-    const labels = { official: '可启用', prototype: '检测到实验版', native: '四档已启用', partial: '需要恢复', legacy: '请先恢复接管模式' };
+    const labels = { official: '可启用', prototype: '检测到实验版', native: nativeFpsStatus.idleFrameAvailable ? '5 FPS 与高帧已启用' : '四档已启用', partial: '需要恢复', legacy: '请先恢复接管模式' };
+    const needsRepair = nativeFpsNeedsOfficialRepair(nativeFpsStatus);
+    const label = needsRepair ? '无匹配备份' : (labels[state] || '状态未知');
     badge.querySelector('b').textContent = nativeFpsStatus.gameRunning ? '游戏运行中'
-      : nativeFpsStatus.updatePending ? '更新待处理' : (labels[state] || '状态未知');
-    if (state === 'partial' || state === 'legacy' || nativeFpsStatus.gameRunning || nativeFpsStatus.updatePending) badge.classList.add('warning');
-    panel.querySelector('strong').textContent = nativeFpsStatus.updatePending ? '请先处理游戏更新' : (labels[state] || '状态未知');
-    panel.querySelector('p').textContent = nativeFpsStatus.gameRunning
-      ? '请先退出游戏和官方启动器，再安装或恢复。' : nativeFpsStatus.message;
+      : nativeFpsStatus.updatePending ? '更新待处理' : label;
+    if (needsRepair || state === 'partial' || state === 'legacy' || nativeFpsStatus.gameRunning || nativeFpsStatus.updatePending) badge.classList.add('warning');
+    panel.querySelector('strong').textContent = nativeFpsStatus.updatePending ? '请先处理游戏更新' : label;
+    panel.querySelector('p').textContent = nativeFpsStatusDetail(nativeFpsStatus);
     $('#nativeFpsBackupPath').textContent = nativeFpsStatus.backupDirectory || '备份路径以当前安装模式为准。';
   }
   syncNativeFpsActionAvailability();
@@ -1567,7 +1609,7 @@ async function loadNativeFpsStatus(silent = false) {
   try {
     const result = await window.launcher.getNativeFpsStatus();
     renderNativeFpsStatus(result.ok ? result.data : { ok: false, error: result.error });
-    if (!silent) result.ok ? setActivity('游戏内帧率状态已刷新', result.data.message)
+    if (!silent) result.ok ? setActivity('游戏内帧率状态已刷新', nativeFpsStatusDetail(result.data))
       : setActivity('游戏内帧率状态不可用', result.error, 'error');
   } catch (error) {
     const message = error?.message || String(error);
@@ -1586,10 +1628,10 @@ async function applyNativeFps(button, restoring = false) {
   if (!restoring && !(await presentNotices(false, true))) return;
   if (restoring && !(await confirmDialog('恢复官方帧率', '将先备份当前包体，再恢复官方帧率；已选的新增档位会切回 120 帧。', '备份并恢复'))) return;
   setBusy(true, button);
-  setActivity(restoring ? '正在备份并恢复官方帧率…' : '正在检测并适配游戏内四档…', '正在校验游戏文件并备份，请保持启动器开启');
+  setActivity(restoring ? '正在备份并恢复官方帧率…' : '正在检测并适配游戏内帧率…', '正在校验游戏文件并备份，请保持启动器开启');
   try {
     const result = restoring ? await window.launcher.restoreNativeFps() : await window.launcher.applyNativeFps();
-    result.ok ? setActivity(restoring ? '官方帧率已恢复' : '游戏内四档已启用', result.data.message)
+    result.ok ? setActivity(restoring ? '官方帧率已恢复' : '游戏内帧率已更新', result.data.message)
       : setActivity('帧率操作失败', result.error, 'error');
     await loadNativeFpsStatus(true);
     await loadFpsStatus(true);
@@ -1895,7 +1937,9 @@ async function initialize() {
   renderFpsStatus(result.fpsStatus || { ok: false, error: '未返回帧率包体状态' });
   if (result.root) loadNativeFpsStatus(true);
   const match = String(result.summary || '').match(/当前档位：([^/]+)/);
-  if (match && presets[match[1].trim()]) updatePreset(match[1].trim());
+  const savedPreset = match?.[1].trim();
+  const presetId = savedPreset === '挂机画质' ? '540p 25' : savedPreset;
+  if (presets[presetId]) updatePreset(presetId);
   setActivity(result.root ? '游戏环境检测通过，可以启动' : '请先选择游戏目录', result.summary);
   unsubscribeInstances = window.launcher.onInstancesUpdated?.(payload => {
     renderInstances(payload);

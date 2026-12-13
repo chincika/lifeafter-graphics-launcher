@@ -153,7 +153,7 @@
                       <option>超极致画质</option>
                       <option>2K 120</option><option>1080p 120</option><option>1080p 60</option>
                       <option>900p 120</option><option>900p 60</option><option>720p 60</option>
-                      <option>540p 60</option><option>540p 25</option>
+                      <option>540p 60</option><option value="540p 25">挂机画质</option>
                     </select>
                   </div>
                 </div>
@@ -175,7 +175,7 @@
                     <button data-preset="2K 120"><svg aria-hidden="true"><use href="#i-star"/></svg><span>极致画质</span></button>
                     <button data-preset="1080p 120"><svg aria-hidden="true"><use href="#i-image"/></svg><span>高清画质</span></button>
                     <button data-preset="900p 120"><svg aria-hidden="true"><use href="#i-leaf"/></svg><span>均衡画质</span></button>
-                    <button data-preset="540p 25"><svg aria-hidden="true"><use href="#i-sliders"/></svg><span>流畅画质</span></button>
+                    <button data-preset="540p 25"><svg aria-hidden="true"><use href="#i-sliders"/></svg><span>挂机画质</span></button>
                   </div>
                 </div>
               </div>
@@ -211,7 +211,7 @@
               <div id="planRows" class="plan-rows"></div>
               <div class="multi-footer">
                 <label>主号<select id="mainPreset"><option>2K 120</option><option>超极致画质</option><option>1080p 120</option><option>1080p 60</option><option>900p 120</option></select></label>
-                <label>小号<select id="idlePreset"><option>540p 25</option><option>540p 60</option><option>720p 60</option><option>900p 60</option></select></label>
+                <label>小号<select id="idlePreset"><option value="540p 25">挂机画质</option><option>540p 60</option><option>720p 60</option><option>900p 60</option></select></label>
                 <label>间隔<input id="waitSeconds" type="number" min="5" max="180" value="20"><span>秒</span></label>
                 <button class="button primary accent-button small" id="multiLaunchButton"><svg aria-hidden="true"><use href="#i-layers"/></svg>稳定多开</button>
               </div>
@@ -339,7 +339,7 @@
           <div class="native-fps-stack">
             <section class="glass-card panel fps-target-card native-fps-intro">
               <div class="fps-section-head">
-                <div><h2>“真”帧率解锁</h2><p>启用后，可直接在游戏内画质设置中选择 180、240、300 或 360 FPS。</p></div>
+                <div><h2>“真”帧率解锁</h2><p>启用后，可在游戏内选择 180、240、300 或 360 FPS。已验证的发烧版还支持 5 FPS。</p></div>
                 <span class="fps-state-badge" id="nativeFpsBadge"><i></i><b>正在检测包体…</b></span>
               </div>
               <div class="native-fps-rates" aria-label="可添加的游戏内帧率档位">

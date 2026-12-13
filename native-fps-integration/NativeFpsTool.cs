@@ -276,7 +276,7 @@ internal sealed partial class NativeFpsTool
         bom=before.Length>=3 && before[0]==239 && before[1]==187 && before[2]==191?3:0;
         text=new UTF8Encoding(false,true).GetString(before,bom,before.Length-bom);
         Dictionary<string,object> data=Json.Deserialize<Dictionary<string,object>>(text); object frame;
-        if(data==null || !data.TryGetValue("frame",out frame) || !(frame is int) || (int)frame<0 || (int)frame>10)
+        if(data==null || !data.TryGetValue("frame",out frame) || !(frame is int) || (int)frame<0 || (int)frame>IdleFrameIndex)
             throw new InvalidDataException("无法确认保存的帧率索引，未修改游戏文件。");
         int depth=0,matches=0; start=-1; end=-1;
         for(int n=0;n<text.Length;n++)

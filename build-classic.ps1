@@ -81,6 +81,8 @@ try {
     $arguments += '/resource:native-fps-integration\adaptive-contract.json,adaptive-contract.json'
     $arguments += '/resource:config-reference\20261129-super-extreme\qualityconfig.json,super-extreme-qualityconfig.json'
     $arguments += '/resource:config-reference\20261129-super-extreme\optconfig-graphics.json,super-extreme-optconfig.json'
+    $arguments += '/resource:config-reference\20261213-smooth-graphics\optconfig-graphics.json,smooth-graphics-optconfig.json'
+    $arguments += '/resource:config-reference\20261213-smooth-graphics\qualityconfig.json,smooth-graphics-qualityconfig.json'
     $arguments += 'LifeAfterPresetLauncher.cs'
     $arguments += 'BackupRetention.cs'
     $arguments += 'native-fps-integration\NativeFpsTool.cs'

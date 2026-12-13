@@ -64,6 +64,8 @@ $output = Join-Path $PSScriptRoot 'backend\LifeAfterBackend.exe'
     "/resource:$(Join-Path $root 'native-fps-integration\adaptive-contract.json'),adaptive-contract.json" `
     "/resource:$(Join-Path $root 'config-reference\20261129-super-extreme\qualityconfig.json'),super-extreme-qualityconfig.json" `
     "/resource:$(Join-Path $root 'config-reference\20261129-super-extreme\optconfig-graphics.json'),super-extreme-optconfig.json" `
+    "/resource:$(Join-Path $root 'config-reference\20261213-smooth-graphics\optconfig-graphics.json'),smooth-graphics-optconfig.json" `
+    "/resource:$(Join-Path $root 'config-reference\20261213-smooth-graphics\qualityconfig.json'),smooth-graphics-qualityconfig.json" `
     (Join-Path $root 'LifeAfterPresetLauncher.cs') `
     (Join-Path $root 'BackupRetention.cs') `
     (Join-Path $root 'native-fps-integration\NativeFpsTool.cs') `

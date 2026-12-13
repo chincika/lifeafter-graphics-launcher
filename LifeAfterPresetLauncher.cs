@@ -383,6 +383,7 @@ internal static class LifeAfterPresetLauncher
     private const string AppVersion = "v1.9.1";
     private const string ProjectUrl = "https://github.com/chincika/lifeafter-graphics-launcher";
     private const string SuperExtremePreset = "超极致画质";
+    private const string SmoothGraphicsPreset = "540p 25";
 
     private static string ResolveSavedPathFile()
     {
@@ -895,9 +896,9 @@ internal static class LifeAfterPresetLauncher
                 return new PresetData(ReplaceResolution(Pc540p, 1600, 900), SetRawNumber(Quality540p, "frame", 2));
             case "720p 60":
                 return new PresetData(ReplaceResolution(Pc540p, 1280, 720), SetRawNumber(Quality540p, "frame", 2));
-            case "540p 25":
+            case SmoothGraphicsPreset:
             case "540p":
-                return new PresetData(Pc540p, Quality540p);
+                return new PresetData(Pc540p, ReadGraphicsResource("smooth-graphics-qualityconfig.json"));
             case "540p 60":
                 return new PresetData(Pc540p, SetRawNumber(Quality540p, "frame", 2));
             default:
@@ -918,6 +919,8 @@ internal static class LifeAfterPresetLauncher
         }
 
         bool isSuperExtreme = preset == SuperExtremePreset;
+        bool isSmoothGraphics = preset == SmoothGraphicsPreset || preset == "540p";
+        bool usesCapturedGraphics = isSuperExtreme || isSmoothGraphics;
         PresetData target = BuildPreset(preset);
         string fpsUpdateMessage = null;
         bool fpsUpdateNeedsReview = false;
@@ -936,7 +939,7 @@ internal static class LifeAfterPresetLauncher
             catch (IOException ex) { fpsUpdateMessage = "帧率自动适配暂停：" + ex.Message; }
             catch (InvalidOperationException ex) { fpsUpdateMessage = "帧率自动适配暂停：" + ex.Message; }
         }
-        PresetData data = isSuperExtreme ? null : MergePresetWithCurrentConfig(target);
+        PresetData data = usesCapturedGraphics ? null : MergePresetWithCurrentConfig(target);
         // A high-FPS choice made in the game's own settings should survive a
         // subsequent launcher start with a 120-FPS graphics preset. Explicit
         // 25/60 presets still select their requested native frame rate.
@@ -945,7 +948,8 @@ internal static class LifeAfterPresetLauncher
         string currentFrame = ReadJsonNumber(File.ReadAllText(qualityConfigPath, Encoding.UTF8), "frame");
         bool extraFrame = currentFrame == "7" || currentFrame == "8" || currentFrame == "9" || currentFrame == "10";
         int superExtremeFrame = 4;
-        if (launch || (is120 && extraFrame) || isSuperExtreme)
+        int idleFrame = 0;
+        if (launch || (is120 && extraFrame) || usesCapturedGraphics)
         {
             NativeFpsTool nativeTool = new NativeFpsTool();
             Dictionary<string, object> nativeStatus = null;
@@ -970,10 +974,21 @@ internal static class LifeAfterPresetLauncher
             if (nativeStatus != null)
             {
                 string nativeState = Convert.ToString(nativeStatus["state"], CultureInfo.InvariantCulture);
+                if ((nativeState == "partial" || (fpsUpdateNeedsReview && (nativeState == "native" || nativeState == "prototype"))) &&
+                    nativeStatus.ContainsKey("restoreAvailable") && !Convert.ToBoolean(nativeStatus["restoreAvailable"], CultureInfo.InvariantCulture))
+                    throw new InvalidDataException("帧率修改与可用备份不匹配，启动器无法恢复。请使用官方客户端修复游戏文件，再启动游戏。");
+                if (nativeState == "partial" && nativeStatus.ContainsKey("relocatedRecovery") &&
+                    Convert.ToBoolean(nativeStatus["relocatedRecovery"], CultureInfo.InvariantCulture))
+                    throw new InvalidDataException("帧率模块位置已变化，已找到匹配的备份。请在“帧率解锁”中点击“恢复官方帧率”，完成后再启动游戏。");
                 if (fpsUpdateNeedsReview && nativeState != "official" && nativeState != "startup-repaired")
                     throw new InvalidDataException("游戏更新后仍检测到帧率修改；为避免黑屏，请先使用“修复高帧黑屏”恢复官方帧率，再启动游戏。");
                 if (nativeState == "partial")
                     throw new InvalidDataException("检测到帧率包体操作未完成，请先使用同版本备份恢复后再启动游戏。");
+                object idleAvailable;
+                if (isSmoothGraphics && nativeState == "native" && nativeStatus.TryGetValue("idleFrameAvailable", out idleAvailable) &&
+                    Convert.ToBoolean(idleAvailable, CultureInfo.InvariantCulture) &&
+                    (!nativeStatus.ContainsKey("updatePending") || !Convert.ToBoolean(nativeStatus["updatePending"], CultureInfo.InvariantCulture)))
+                    idleFrame = NativeFpsTool.IdleFrameIndex;
                 if (isSuperExtreme && nativeState == "native" &&
                     (!nativeStatus.ContainsKey("updatePending") || !Convert.ToBoolean(nativeStatus["updatePending"], CultureInfo.InvariantCulture)))
                     superExtremeFrame = 10;
@@ -989,9 +1004,10 @@ internal static class LifeAfterPresetLauncher
         string pcBackup;
         string qualityBackup;
         string optBackup = null;
-        if (isSuperExtreme)
+        if (usesCapturedGraphics)
         {
-            ApplySuperExtremeConfig(target, superExtremeFrame, out pcBackup, out qualityBackup, out optBackup);
+            ApplyCapturedGraphicsConfig(isSuperExtreme ? SuperExtremePreset : SmoothGraphicsPreset, target,
+                isSuperExtreme ? superExtremeFrame : idleFrame, out pcBackup, out qualityBackup, out optBackup);
         }
         else
         {
@@ -1009,9 +1025,11 @@ internal static class LifeAfterPresetLauncher
                          "\u5907\u4efd\u6587\u4ef6\uff1a" + Environment.NewLine +
                          pcBackup + Environment.NewLine +
                          qualityBackup + Environment.NewLine +
-                         (isSuperExtreme
+                         (usesCapturedGraphics
                              ? optBackup + Environment.NewLine + "已恢复保存的画质、特效和荧光参数；按键及未收录的配置已保留。" + Environment.NewLine +
-                               (superExtremeFrame == 10 ? "帧率配置：360 FPS。" : "未检测到可用的游戏内四档，帧率已回退至 120 FPS。")
+                               (isSmoothGraphics ? (idleFrame == NativeFpsTool.IdleFrameIndex ? "挂机画质：960 × 540，5 FPS。" :
+                                   "挂机画质：当前使用 25 FPS。可在兼容的发烧版中启用游戏内 5 FPS。") :
+                                   (superExtremeFrame == 10 ? "帧率配置：360 FPS。" : "未检测到可用的游戏内四档，帧率已回退至 120 FPS。"))
                              : "仅修改分辨率与帧率，其他画质、特效和按键配置已保留。");
         if (retainedNativeFrame != null) message += Environment.NewLine + "已保留游戏内选择的高帧档位。";
         if (fpsUpdateMessage != null) message += Environment.NewLine + fpsUpdateMessage;
@@ -1483,6 +1501,8 @@ internal static class LifeAfterPresetLauncher
         if (resolution == "1600x900" && frame == "2") return "\u5f53\u524d\u6863\u4f4d\uff1a900p 60";
         if (resolution == "1280x720" && frame == "2") return "\u5f53\u524d\u6863\u4f4d\uff1a720p 60";
         if (resolution == "960x540" && frame == "2") return "\u5f53\u524d\u6863\u4f4d\uff1a540p 60";
+        if (resolution == "960x540" && frame == NativeFpsTool.IdleFrameIndex.ToString(CultureInfo.InvariantCulture))
+            return "当前档位：挂机画质";
         if (resolution == "960x540" && frame == "0") return "\u5f53\u524d\u6863\u4f4d\uff1a540p 25";
 
         if (frame == "?") return "\u5f53\u524d\u6863\u4f4d\uff1a\u672a\u77e5";
@@ -1735,14 +1755,14 @@ internal static class LifeAfterPresetLauncher
 
     private static string ReadSuperExtremeQuality()
     {
-        return ReadSuperExtremeResource("super-extreme-qualityconfig.json");
+        return ReadGraphicsResource("super-extreme-qualityconfig.json");
     }
 
-    private static string ReadSuperExtremeResource(string name)
+    private static string ReadGraphicsResource(string name)
     {
         using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
         {
-            if (stream == null) throw new InvalidDataException("缺少超极致画质配置资源。");
+            if (stream == null) throw new InvalidDataException("缺少画质配置资源：" + name + "。");
             using (StreamReader reader = new StreamReader(stream, Encoding.UTF8, true)) return reader.ReadToEnd();
         }
     }
@@ -1879,7 +1899,7 @@ internal static class LifeAfterPresetLauncher
         try
         {
             string opt = File.ReadAllText(Path.Combine(configDir, "optconfig"), Encoding.UTF8);
-            string snapshot = ReadSuperExtremeResource("super-extreme-optconfig.json");
+            string snapshot = ReadGraphicsResource("super-extreme-optconfig.json");
             int ignored;
             Dictionary<string, JsonFieldSpan> actual = IndexJsonFields(ReadTopLevelJsonFields(opt, out ignored));
             foreach (JsonFieldSpan field in ReadTopLevelJsonFields(snapshot, out ignored))
@@ -1894,15 +1914,14 @@ internal static class LifeAfterPresetLauncher
         catch { return false; }
     }
 
-    private static string MergeSuperExtremeOpt(string opt)
+    private static string MergeCapturedGraphicsOpt(string opt, string snapshot)
     {
-        string snapshot = ReadSuperExtremeResource("super-extreme-optconfig.json");
         int ignored;
         List<JsonFieldSpan> currentFields = ReadTopLevelJsonFields(opt, out ignored);
         Dictionary<string, JsonFieldSpan> current = IndexJsonFields(currentFields);
         Dictionary<string, JsonFieldSpan> desired = IndexJsonFields(ReadTopLevelJsonFields(snapshot, out ignored));
         if (desired.Count != 2 || !desired.ContainsKey("yingguang_sen") || !desired.ContainsKey("illum_auto_switch"))
-            throw new InvalidDataException("超极致画质的荧光配置资源无效。");
+            throw new InvalidDataException("画质预设的荧光配置资源无效。");
         foreach (string name in desired.Keys)
         {
             JsonFieldSpan field;
@@ -1928,7 +1947,7 @@ internal static class LifeAfterPresetLauncher
         return result;
     }
 
-    private static PresetData MergeSuperExtremeConfig(string pc, string quality, PresetData target, int frame)
+    private static PresetData MergeCapturedGraphicsConfig(string pc, string quality, PresetData target, int frame)
     {
         int ignored, qualityEnd;
         Dictionary<string, JsonFieldSpan> pcFields = IndexJsonFields(ReadTopLevelJsonFields(pc, out ignored));
@@ -1936,14 +1955,18 @@ internal static class LifeAfterPresetLauncher
         if (!pcFields.TryGetValue("resolution", out resolution) ||
             !Regex.IsMatch(pc.Substring(resolution.Start, resolution.Length), @"^\[\s*\d+\s*,\s*\d+\s*\]$"))
             throw new InvalidDataException("pcconfig 中没有唯一有效的分辨率，已取消写入。");
-        string mergedPc = pc.Substring(0, resolution.Start) + "[2560, 1440]" + pc.Substring(resolution.Start + resolution.Length);
+        JsonFieldSpan targetResolution;
+        if (!IndexJsonFields(ReadTopLevelJsonFields(target.Pc, out ignored)).TryGetValue("resolution", out targetResolution))
+            throw new InvalidDataException("画质预设缺少分辨率字段。");
+        string mergedPc = pc.Substring(0, resolution.Start) + target.Pc.Substring(targetResolution.Start, targetResolution.Length) +
+            pc.Substring(resolution.Start + resolution.Length);
 
         List<JsonFieldSpan> currentFields = ReadTopLevelJsonFields(quality, out qualityEnd);
         Dictionary<string, JsonFieldSpan> current = IndexJsonFields(currentFields);
         if (!current.ContainsKey("frame")) throw new InvalidDataException("qualityconfig 中缺少帧率字段，已取消写入。");
         List<JsonFieldSpan> presetFields = ReadTopLevelJsonFields(target.Quality, out ignored);
         Dictionary<string, JsonFieldSpan> preset = IndexJsonFields(presetFields);
-        if (!preset.ContainsKey("frame")) throw new InvalidDataException("超极致画质缺少帧率字段。");
+        if (!preset.ContainsKey("frame")) throw new InvalidDataException("画质预设缺少帧率字段。");
 
         StringBuilder merged = new StringBuilder();
         int cursor = 0;
@@ -2003,7 +2026,7 @@ internal static class LifeAfterPresetLauncher
         stream.Flush(true);
     }
 
-    private static void WriteSuperExtremeJournal(string path, Dictionary<string, object> journal, bool firstWrite)
+    private static void WriteCapturedGraphicsJournal(string path, Dictionary<string, object> journal, bool firstWrite)
     {
         string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
@@ -2014,9 +2037,10 @@ internal static class LifeAfterPresetLauncher
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 
-    private static void CheckSuperExtremeJournals(string backupDir)
+    private static void CheckCapturedGraphicsJournals(string backupDir)
     {
-        foreach (string path in Directory.GetFiles(backupDir, "super-extreme-*.json"))
+        foreach (string pattern in new[] { "super-extreme-*.json", "smooth-graphics-*.json" })
+        foreach (string path in Directory.EnumerateFiles(backupDir, pattern))
         {
             Dictionary<string, object> journal;
             try { journal = NativeFpsTool.Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(path, Encoding.UTF8)); }
@@ -2025,20 +2049,22 @@ internal static class LifeAfterPresetLauncher
             if (journal == null || !journal.TryGetValue("state", out state) ||
                 (Convert.ToString(state, CultureInfo.InvariantCulture) != "committed" &&
                  Convert.ToString(state, CultureInfo.InvariantCulture) != "rolled-back"))
-                throw new InvalidDataException("上次超极致画质操作未完成，请先检查备份及记录：" + path);
+                throw new InvalidDataException("上次" + (pattern == "super-extreme-*.json" ? SuperExtremePreset : "挂机画质") + "操作未完成，请先检查备份及记录：" + path);
         }
     }
 
-    private static void ApplySuperExtremeConfig(PresetData target, int frame, out string pcBackup, out string qualityBackup, out string optBackup)
+    private static void ApplyCapturedGraphicsConfig(string preset, PresetData target, int frame,
+        out string pcBackup, out string qualityBackup, out string optBackup)
     {
+        string resourcePrefix = preset == SuperExtremePreset ? "super-extreme" : "smooth-graphics";
         string backupDir = ProfileBackupDirectory();
         Directory.CreateDirectory(backupDir);
-        CheckSuperExtremeJournals(backupDir);
+        CheckCapturedGraphicsJournals(backupDir);
         string id = NewProfileBackupStamp();
         pcBackup = Path.Combine(backupDir, "pcconfig." + id + ".bak");
         qualityBackup = Path.Combine(backupDir, "qualityconfig." + id + ".bak");
         optBackup = Path.Combine(backupDir, "optconfig." + id + ".bak");
-        string journalPath = Path.Combine(backupDir, "super-extreme-" + id + ".json");
+        string journalPath = Path.Combine(backupDir, resourcePrefix + "-" + id + ".json");
         string optPath = Path.Combine(configDir, "optconfig");
         if (!File.Exists(optPath)) throw new InvalidDataException("缺少游戏荧光配置 optconfig，已取消写入。");
 
@@ -2046,14 +2072,14 @@ internal static class LifeAfterPresetLauncher
         using (FileStream qualityStream = new FileStream(qualityConfigPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         using (FileStream optStream = new FileStream(optPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
-            CheckSuperExtremeJournals(backupDir);
+            CheckCapturedGraphicsJournals(backupDir);
             byte[] pcBefore = ReadConfigBytes(pcStream);
             byte[] qualityBefore = ReadConfigBytes(qualityStream);
             byte[] optBefore = ReadConfigBytes(optStream);
-            PresetData merged = MergeSuperExtremeConfig(DecodeConfig(pcBefore), DecodeConfig(qualityBefore), target, frame);
+            PresetData merged = MergeCapturedGraphicsConfig(DecodeConfig(pcBefore), DecodeConfig(qualityBefore), target, frame);
             byte[] pcAfter = new UTF8Encoding(false).GetBytes(merged.Pc);
             byte[] qualityAfter = new UTF8Encoding(false).GetBytes(merged.Quality);
-            byte[] optAfter = new UTF8Encoding(false).GetBytes(MergeSuperExtremeOpt(DecodeConfig(optBefore)));
+            byte[] optAfter = new UTF8Encoding(false).GetBytes(MergeCapturedGraphicsOpt(DecodeConfig(optBefore), ReadGraphicsResource(resourcePrefix + "-optconfig.json")));
             File.WriteAllBytes(pcBackup, pcBefore);
             File.WriteAllBytes(qualityBackup, qualityBefore);
             File.WriteAllBytes(optBackup, optBefore);
@@ -2061,12 +2087,12 @@ internal static class LifeAfterPresetLauncher
                 FpsSha256File(optBackup) != FpsSha256(optBefore))
                 throw new IOException("画质配置备份校验失败，未写入游戏配置。");
             Dictionary<string, object> journal = new Dictionary<string, object> {
-                {"state", "prepared"}, {"preset", SuperExtremePreset}, {"frame", frame},
+                {"state", "prepared"}, {"preset", preset}, {"frame", frame},
                 {"pcBackup", pcBackup}, {"qualityBackup", qualityBackup}, {"optBackup", optBackup},
                 {"pcBeforeSha256", FpsSha256(pcBefore)}, {"qualityBeforeSha256", FpsSha256(qualityBefore)}, {"optBeforeSha256", FpsSha256(optBefore)},
                 {"pcAfterSha256", FpsSha256(pcAfter)}, {"qualityAfterSha256", FpsSha256(qualityAfter)}, {"optAfterSha256", FpsSha256(optAfter)}
             };
-            WriteSuperExtremeJournal(journalPath, journal, true);
+            WriteCapturedGraphicsJournal(journalPath, journal, true);
             try
             {
                 WriteConfigBytes(pcStream, pcAfter);
@@ -2076,7 +2102,7 @@ internal static class LifeAfterPresetLauncher
                     FpsSha256File(optStream) != FpsSha256(optAfter))
                     throw new IOException("画质配置写入校验失败。");
                 journal["state"] = "committed";
-                WriteSuperExtremeJournal(journalPath, journal, false);
+                WriteCapturedGraphicsJournal(journalPath, journal, false);
             }
             catch (Exception writeError)
             {
@@ -2089,7 +2115,7 @@ internal static class LifeAfterPresetLauncher
                         FpsSha256File(optStream) != FpsSha256(optBefore))
                         throw new IOException("回滚后的配置校验失败。");
                     journal["state"] = "rolled-back";
-                    WriteSuperExtremeJournal(journalPath, journal, false);
+                    WriteCapturedGraphicsJournal(journalPath, journal, false);
                 }
                 catch (Exception rollbackError)
                 {
