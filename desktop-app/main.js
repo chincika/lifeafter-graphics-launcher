@@ -642,6 +642,77 @@ async function nativeFpsOperation(operation) {
   } catch (error) { return { ok: false, error: `帧率状态解析失败：${error.message}` }; }
 }
 
+const hotfixProgress = require('./hotfix-progress').createHotfixProgress({
+  visible: () => !!mainWindow && !mainWindow.isDestroyed() &&
+    (mainWindow.isVisible() || mainWindow.webContents.isLoadingMainFrame()),
+  send: jobs => broadcast('launcher:hotfix-progress', jobs),
+  notify: job => {
+    try {
+      createTray().displayBalloon({
+        title: job.phase === 'done' ? '后台热更新已完成' : '后台热更新未完成',
+        content: '打开画质启动器查看本次组件热更新详情。',
+        noSound: true
+      });
+    } catch {} // A disabled Windows notification must not consume the in-app receipt.
+  }
+});
+const channelChecks = new Map();
+function checkChannel(channel,force=false) {
+  if (channelChecks.has(channel)) return channelChecks.get(channel);
+  const task = channel.check({force}).then(async result => {
+    if (!result.ok) return result;
+    if (channel===updaterHotfix) {
+      const outcome=await updateService.schedule(updaterHotfix.updaterCandidate());
+      if (result.changed?.includes('updater')) hotfixProgress.finishUpdater(outcome);
+      if (!outcome.ok) return outcome;
+    } else {
+      if (result.changed?.includes('renderer')) channel.status.message+=' 界面修复将在下次启动时生效。';
+      if (result.changed?.includes('backend')) {
+        if (!requiredSecurityUpdate() && installedUpdateConsent.current()?.version===app.getVersion()) installedUpdateConsent.clear();
+        notifyActiveNotices();
+      }
+    }
+    if (result.changed?.length) broadcast('launcher:notices-updated');
+    broadcastUpdateState();
+    return result;
+  }).catch(error=>{
+    if (channel===updaterHotfix) hotfixProgress.finishUpdater({ok:false,error:error.message});
+    return {ok:false,error:error.message};
+  }).finally(()=>channelChecks.delete(channel));
+  channelChecks.set(channel,task);
+  return task;
+}
+ipcMain.handle('launcher:hotfix-notices',()=>[...(componentHotfix?.announcements()||[]),
+  ...(updaterHotfix?.announcements()||[])].sort((a,b)=>Date.parse(b.startsAt)-Date.parse(a.startsAt)));
+ipcMain.handle('launcher:hotfix-details',async (event,force)=>{
+  if (!mainWindow || mainWindow.isDestroyed() || event.sender!==mainWindow.webContents || event.senderFrame!==event.sender.mainFrame ||
+      !componentHotfix || !updaterHotfix) return {error:'当前环境未启用组件热更新。'};
+  const channels=[componentHotfix,updaterHotfix];
+  const results=force===true?await Promise.all(channels.map(c=>checkChannel(c,true))):[];
+  const items=['backend','renderer','updater'].map(id=>{
+    const c=id==='updater'?updaterHotfix:componentHotfix;
+    const dir=c.resolve(id);
+    const record=dir?c.state.active[id]:null;
+    const revision=record?.revision||c.bundledRevision(id);
+    const pending=id==='renderer' && mainWindow?.loadedRenderer!== (dir||path.join(__dirname,'renderer'));
+    return {id,revision,sequence:record?.sequence||0,builtin:!record,
+      state:pending?'下次启动生效':id==='updater' && updateService.pending?'空闲时生效':'已生效'};
+  });
+  const checkedAt=componentHotfix.status.lastCheckedAt;
+  const latest=componentHotfix.state.highestSequence;
+  const applied=Math.max(...items.filter(entry=>entry.id!=='updater').map(entry=>entry.sequence));
+  const error=results.find(r=>!r.ok)?.error || channels.find(c=>['error','rollback'].includes(c.status.state))?.status.message;
+  return {version:app.getVersion(),items,checkedAt,source:componentHotfix.source,
+    sequence:applied,latest,updaterSequence:updaterHotfix.state.highestSequence,
+    checking:channelChecks.size>0,error,changed:results.some(r=>r.changed?.length)};
+});
+
+ipcMain.on('launcher:hotfix-action', (event, key, op) => {
+  if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) return;
+  if (op === 'sync') hotfixProgress.publish();
+  else hotfixProgress.action(key, op);
+});
+
 function broadcast(channel, payload) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   mainWindow.webContents.send(channel, payload);
@@ -779,6 +850,7 @@ function createTray() {
   if (!icon.isEmpty()) icon = icon.resize({ width: 20, height: 20, quality: 'best' });
   tray = new Tray(icon);
   tray.on('click', () => createWindow());
+  tray.on('balloon-click', () => createWindow());
   tray.on('double-click', () => createWindow());
   updateTrayMenu();
   return tray;
@@ -863,10 +935,15 @@ function createWindow() {
   });
 
   mainWindow = win;
+  require('./window-layout').attachLayout(win);
+  win.on('show', hotfixProgress.publish);
+  win.on('hide', hotfixProgress.hide);
+  win.on('closed', hotfixProgress.hide);
   win.setMenu(null);
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', event => event.preventDefault());
-  win.loadFile(path.join(rendererDir(), 'index.html'));
+  win.loadedRenderer=rendererDir();
+  win.loadFile(path.join(win.loadedRenderer, 'index.html'));
   win.once('ready-to-show', () => {
     if (win.isDestroyed()) return;
     if (isRuntimeSmoke && !isTraySmoke) return;
@@ -902,9 +979,11 @@ ipcMain.on('launcher:ui-theme', (event, theme) => {
   mainWindow.setTitleBarOverlay({
     color: windowThemeColors[theme].background,
     symbolColor: windowThemeColors[theme].caption,
-    height: 52
+    height: Math.round(52*mainWindow.webContents.getZoomFactor())
   });
 });
+
+const mediaController=require('./personal-media-ipc').registerMedia({app,dialog,ipcMain,window:()=>mainWindow,root:readSavedRoot,runBackend});
 
 ipcMain.handle('launcher:init', async () => {
   const persistedRoot = readSavedRoot();
@@ -1261,6 +1340,17 @@ ipcMain.handle('launcher:revoke-all-remote-devices', async () => {
   return { ok: true, data: await backgroundState() };
 });
 
+ipcMain.handle('launcher:open-rich-link', async (event, value) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame ||
+      typeof value !== 'string' || value.length > 2048) return false;
+  try {
+    const dest = new URL(value);
+    if (dest.protocol !== 'https:' || dest.username || dest.password) return false;
+    await shell.openExternal(dest.href);
+    return true;
+  } catch { return false; }
+});
+
 ipcMain.handle('launcher:open-remote-page', async () => {
   const url = lanServer?.publicState().url;
   if (!url) return { ok: false, error: '局域网服务尚未开启' };
@@ -1333,16 +1423,20 @@ app.whenReady().then(async () => {
         return id;
       },
       onStateChanged: state => broadcast('launcher:backup-migration', state) });
-    componentHotfix = new ComponentHotfix({ dataDir: app.getPath('userData'), currentVersion: app.getVersion(),
+    componentHotfix = new ComponentHotfix({ onProgress: hotfixProgress.report, dataDir: app.getPath('userData'), currentVersion: app.getVersion(),
       publicKey: COMPONENT_PUBLIC_KEY,
-      base: { backend: { sourceDir: bundledBackendDir(), assets: require('./runtime-assets-manifest.json').assets },
-        renderer: { sourceDir: path.join(__dirname, 'renderer'), assets: require('./renderer-assets-manifest.json').assets } },
+      base: { backend: { bundledRevision: 8, sourceDir: bundledBackendDir(), assets: require('./runtime-assets-manifest.json').assets },
+        renderer: { bundledRevision: 1, sourceDir: path.join(__dirname, 'renderer'), assets: require('./renderer-assets-manifest.json').assets } },
       feedUrls: [COMPONENT_FEED_URL, COMPONENT_GITEE_FEED_URL], assetFallback: true,
       fetchImpl: (...args) => net.fetch(...args) });
-    updaterHotfix = new ComponentHotfix({ dataDir: app.getPath('userData'), currentVersion: app.getVersion(),
+    updaterHotfix = new ComponentHotfix({ onProgress: hotfixProgress.report, dataDir: app.getPath('userData'), currentVersion: app.getVersion(),
       publicKey: COMPONENT_PUBLIC_KEY, profile: 'updater', base: { updater: { sourceDir: __dirname, assets: [] } },
       feedUrls: [UPDATER_FEED_URL, GITEE_UPDATER_FEED_URL], assetFallback: true,
       updaterHealthCheck: probeUpdaterHotfix, fetchImpl: (...args) => net.fetch(...args) });
+  }
+  if(!isRuntimeSmoke){
+    try { await mediaController.recover([readSavedRoot(),...gameInstallationsStore.data.installations.map(i=>i.root)]); }
+    catch(e){dialog.showErrorBox('个性化恢复未完成',e.message);}
   }
   remoteNotices = new RemoteNotices({ dataDir: app.getPath('userData'), publicKey: NOTICE_PUBLIC_KEY, currentVersion: app.getVersion(), fetchImpl: (...args) => net.fetch(...args) });
   cleanupUpdateCache(app.getPath('userData'), app.getVersion());
@@ -1431,26 +1525,8 @@ app.whenReady().then(async () => {
 
   if (!process.argv.includes('--background') || isRuntimeSmoke) createWindow();
   if (!isRuntimeSmoke) {
-    if (componentHotfix) {
-      const checkComponents = () => componentHotfix.check().then(result => {
-        if (result.changed?.includes('renderer')) componentHotfix.status.message += ' 界面修复将在下次启动时生效。';
-        if (result.changed?.includes('backend')) {
-          if (!requiredSecurityUpdate() && installedUpdateConsent.current()?.version === app.getVersion()) installedUpdateConsent.clear();
-          notifyActiveNotices();
-          broadcast('launcher:notices-updated');
-        }
-        broadcastUpdateState();
-      }).catch(() => {});
-      startHotfixChecks({ check: checkComponents, intervalMs: COMPONENT_CHECK_INTERVAL });
-    }
-    if (updaterHotfix) {
-      const checkUpdaterHotfix = () => updaterHotfix.check().then(async result => {
-        if (!result?.ok) return;
-        await updateService.schedule(updaterHotfix.updaterCandidate());
-        broadcastUpdateState();
-      }).catch(() => {});
-      startHotfixChecks({ check: checkUpdaterHotfix, intervalMs: COMPONENT_CHECK_INTERVAL });
-    }
+    if (componentHotfix) startHotfixChecks({check:()=>checkChannel(componentHotfix),intervalMs:COMPONENT_CHECK_INTERVAL});
+    if (updaterHotfix) startHotfixChecks({check:()=>checkChannel(updaterHotfix),intervalMs:COMPONENT_CHECK_INTERVAL});
     startRequiredChecks({
       showCached: notifyActiveNotices,
       checkNotices: refreshNotices,

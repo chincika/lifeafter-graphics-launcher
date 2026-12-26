@@ -443,7 +443,7 @@ function renderUpdateState(state) {
   if (state.lastInstallResult?.success === false) details.push('上次更新未完成，可重试或手动安装');
   if (state.components?.state === 'updated' || state.components?.state === 'rollback') details.push(state.components.message);
   $('#updateDetail').textContent = details.join(' · ');
-  $('#releaseNotes').textContent = state.releaseNotes || '暂无版本说明。';
+  renderReleaseNotes($('#releaseNotes'), state.releaseNotes || '暂无版本说明。');
   maybeShowInstalledUpdate(state);
 }
 
@@ -454,7 +454,7 @@ function maybeShowInstalledUpdate(state) {
   lastUpdatePromptSerial = serial;
   $('#updatePromptCurrent').textContent = `v${state.currentVersion || '—'}`;
   $('#updatePromptNext').textContent = `v${state.latestVersion || '—'}`;
-  $('#updatePromptNotes').textContent = state.releaseNotes || '本次更新的详细说明暂不可用。';
+  renderReleaseNotes($('#updatePromptNotes'), state.releaseNotes || '本次更新的详细说明暂不可用。');
   updatePromptPreviousFocus = document.activeElement;
   $('#updateDeclinedModal').hidden = true;
   $('#updatePromptModal').hidden = false;
@@ -1287,11 +1287,11 @@ async function updatePerformanceMode(enabled) {
   }
 }
 
-function confirmDialog(title, message, confirmText = '继续') {
+function confirmDialog(title, message, confirmText = '继续', formatted = false) {
   return new Promise(resolve => {
     const modal = $('#confirmModal');
     $('#modalTitle').textContent = title;
-    $('#modalMessage').textContent = message;
+    window.dialogText.render($('#modalMessage'),message,formatted);
     $('[data-result="confirm"]', modal).textContent = confirmText;
     modal.hidden = false;
     const close = value => {
@@ -1626,7 +1626,7 @@ async function applyNativeFps(button, restoring = false) {
   if (busy || !nativeFpsStatus) return;
   if (!restoring && !(await ensureFpsConsent())) return;
   if (!restoring && !(await presentNotices(false, true))) return;
-  if (restoring && !(await confirmDialog('恢复官方帧率', '将先备份当前包体，再恢复官方帧率；已选的新增档位会切回 120 帧。', '备份并恢复'))) return;
+  if (restoring && !(await confirmDialog('恢复官方帧率', '将先备份当前包体，再恢复官方帧率。\n> info 已选的新增档位会切回 **120 帧**。', '备份并恢复', true))) return;
   setBusy(true, button);
   setActivity(restoring ? '正在备份并恢复官方帧率…' : '正在检测并适配游戏内帧率…', '正在校验游戏文件并备份，请保持启动器开启');
   try {
@@ -1758,7 +1758,7 @@ async function presentNotices(history = false, requireConsent = false, selectedK
       const accepted = await new Promise(resolve => {
         const modal = $('#noticeModal'); const check = $('#noticeCheck'); const confirm = $('#noticeConfirm');
         const consent = item.type === 'disclaimer'; const previous = document.activeElement;
-        $('#noticeTitle').textContent = item.title; $('#noticeBody').textContent = item.body;
+        $('#noticeTitle').textContent = item.title; window.dialogText.notice($('#noticeBody'),item.body);
         $('#noticeAgreement').hidden = !consent; check.checked = false; confirm.disabled = consent;
         confirm.textContent = consent ? '同意并继续' : '我知道了'; modal.hidden = false;
         modal.querySelector('.notice-dialog-content').scrollTop = 0;
@@ -1789,18 +1789,19 @@ function noticeKey(item) { return `${item.id}:${item.version}:${item.digest}`; }
 function noticeRow(item, archived = false) {
   const date = item.startsAt ? new Date(item.startsAt).toLocaleDateString('zh-CN') :
     item.expiresAt ? `有效至 ${new Date(item.expiresAt).toLocaleDateString('zh-CN')}` : '';
+  const badge = item.hotfix ? '<span class="dev-tag">'+(item.hotfix==='updater'?'更新器':'热更新')+' #'+Number(item.version)+'</span> ' : '';
   const marker = archived && !item.active ? ' · 已结束' : '';
   return `<button class="notice-row" type="button" data-notice-key="${escapeHtml(noticeKey(item))}" data-archived="${archived ? '1' : '0'}">
-    <span class="notice-row-icon">${icon(item.type === 'notice' ? 'bell' : 'shield')}</span>
-    <span class="notice-row-copy"><b>${escapeHtml(item.title)}${marker}</b><small>${escapeHtml(item.body)}</small></span>
+    <span class="notice-row-icon">${icon(item.hotfix?'refresh':item.type === 'notice' ? 'bell' : 'shield')}</span>
+    <span class="notice-row-copy"><b>${badge}${escapeHtml(item.title)}${marker}</b><small>${escapeHtml(window.dialogText.preview(item.body))}</small></span>
     <time>${escapeHtml(date)}</time></button>`;
 }
 
 function openArchivedNotice(item) {
   const modal = $('#archiveNoticeModal');
   const previous = document.activeElement;
-  $('#archiveNoticeTitle').textContent = item.title;
-  $('#archiveNoticeBody').textContent = item.body;
+  $('#archiveNoticeTitle').textContent = (item.hotfix ? (item.hotfix==='updater'?'更新器':'热更新')+' #'+item.version+' · ':'')+item.title;
+  window.dialogText.notice($('#archiveNoticeBody'),item.body);
   modal.hidden = false;
   modal.querySelector('.notice-dialog-content').scrollTop = 0;
   $('#closeArchiveNotice').focus();
@@ -1810,17 +1811,18 @@ function openArchivedNotice(item) {
 async function refreshNoticeLists() {
   const current = await window.launcher.getNotices(true);
   const history = window.launcher.getNoticeArchive ? await window.launcher.getNoticeArchive() : { ok: true, messages: current.messages || [] };
-  const active = current.ok && Array.isArray(current.messages) ? current.messages : [];
-  latestNoticeArchive = history.ok && Array.isArray(history.messages) ? history.messages : [];
+  const hotfix=await window.launcher.hotfixNotices?.().catch(()=>[])||[];
+  const active = [...hotfix.slice(0,3),...(current.ok && Array.isArray(current.messages) ? current.messages : [])];
+  latestNoticeArchive = [...hotfix,...(history.ok && Array.isArray(history.messages) ? history.messages : [])];
   $('#homeNoticeList').innerHTML = active.length ? active.map(item => noticeRow(item)).join('') :
     '<p class="notice-empty">暂无有效公告。离线时会显示上次验证通过的内容。</p>';
   $('#noticeArchiveList').innerHTML = latestNoticeArchive.length ? latestNoticeArchive.map(item => noticeRow(item, true)).join('') :
     '<p class="notice-empty">暂无公告记录。收到并验证公告后会保存在本机。</p>';
-  $$('[data-notice-key]', $('#homeNoticeList')).forEach(button => button.addEventListener('click', () => presentNotices(true, false, button.dataset.noticeKey)));
+  $$('[data-notice-key]', $('#homeNoticeList')).forEach(button => button.addEventListener('click', () => { const entry=active.find(a=>a.hotfix && noticeKey(a)===button.dataset.noticeKey); if(entry)openArchivedNotice(entry);else presentNotices(true,false,button.dataset.noticeKey); }));
   $$('[data-notice-key]', $('#noticeArchiveList')).forEach(button => button.addEventListener('click', () => {
     const item = latestNoticeArchive.find(entry => noticeKey(entry) === button.dataset.noticeKey);
     if (!item) return;
-    if (item.active) presentNotices(true, false, noticeKey(item));
+    if (item.active && !item.hotfix) presentNotices(true, false, noticeKey(item));
     else openArchivedNotice(item);
   }));
 }
@@ -1869,6 +1871,10 @@ async function ensureFpsConsent() {
 function switchView(view) {
   setPackageMenuOpen(false);
   currentView = view;
+  $('.main').dataset.page=view;
+  $('#mediaView').classList.toggle('active', view === 'media');
+  $('.main').classList.toggle('media-mode', view === 'media');
+  window.mediaViewChanged(view === 'media');
   $$('.nav-item').forEach(item => item.classList.toggle('active', item.dataset.view === view));
   $('#launchView').classList.toggle('active', view === 'launch');
   $('#multiView').classList.toggle('active', view === 'multi');
@@ -1885,6 +1891,7 @@ function switchView(view) {
   const viewCopy = {
     launch: ['启动', '选择画质预设，准备好后进入明日之后。'],
     multi: ['多开', '为主号与挂机账号分别选择画质和调度策略。'],
+    media: ['个性化', '自定义头像、主页和营地名片。'],
     fps: ['帧率解锁', '保留原有低帧与中帧配置，独立选择高帧目标。'],
     legacyFps: ['接管解锁模式', '开发者兼容模式：修改原有 120 FPS 档的实际目标。'],
     tools: ['工具', '配置备份、运行日志与恢复工具。'],
@@ -2209,3 +2216,11 @@ $('#multiPlanContainer').append($('#plansCard'));
 $('#updatesPanelSlot').append($('#updatePanel'));
 $('#homeGamePathSlot').append($('#chooseRootButton'));
 initialize();
+
+// Release bodies use the Markdown subset shared with GitHub and Gitee.
+function renderReleaseNotes(target,text){
+  if(target._renderedNotes===text)return;
+  window.dialogText.render(target,text.replace(/^\[rich\]\r?\n/,''),true);
+  target._renderedNotes=text;
+  target.scrollTop=0;
+}

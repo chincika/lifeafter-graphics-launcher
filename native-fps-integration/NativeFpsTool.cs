@@ -101,7 +101,7 @@ internal sealed partial class NativeFpsTool
         if(File.Exists(root)) root=Path.GetDirectoryName(root);
         if(Path.GetFileName(root).Equals("Documents",StringComparison.OrdinalIgnoreCase)) root=Path.GetDirectoryName(root);
         string doc=Path.Combine(root,"Documents");
-        foreach(string name in FileNames) if(!File.Exists(Path.Combine(doc,name))) throw new FileNotFoundException("没有找到当前版本所需的游戏包体。",Path.Combine(doc,name));
+        foreach(string name in FileNames) if(!File.Exists(Path.Combine(doc,name)) && !(name==FileNames[0] && File.Exists(Path.Combine(root,FileNames[1])))) throw new FileNotFoundException("没有找到当前版本所需的游戏包体。",Path.Combine(doc,name));
         return root;
     }
     private static void EnsureStopped()
@@ -158,7 +158,8 @@ internal sealed partial class NativeFpsTool
     }
     internal Dictionary<string,object> Status(string input)
     {
-        string root=Resolve(input); FileStream[] f=Open(root,false);
+        string root=Resolve(input); if(!File.Exists(Path.Combine(root,"Documents",FileNames[0]))) return AdaptiveStatus(root);
+        FileStream[] f=Open(root,false);
         try
         {
             try {string state=Inspect(f); if(state=="prototype" || state=="partial") return Result(root,state,state=="prototype"?"已安装 240 帧实验版，可直接升级。":"检测到部分修改，可使用恢复功能。",null);}
@@ -169,6 +170,7 @@ internal sealed partial class NativeFpsTool
     }
     private bool FixedCompatible(string root)
     {
+        if(!File.Exists(Path.Combine(root,"Documents",FileNames[0]))) return false;
         FileStream[] f=Open(root,false);
         try { try { string state=Inspect(f); return state=="prototype" || state=="partial"; } catch(InvalidDataException) {return false;} }
         finally {Close(f);}

@@ -2,6 +2,13 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('launcher', {
   setUiTheme: (theme) => ipcRenderer.send('launcher:ui-theme', theme),
+  media: (op, payload) => {
+    if (!['image','info','list','exportAsset','videoTarget','apply','restore','cancelWait','closeForWrite','patchApply','patchRestore'].includes(op)) throw Error('未知的媒体操作');
+    return ipcRenderer.invoke('launcher:personal-media', op, payload);
+  },
+  onMediaProgress: callback => { ipcRenderer.on('launcher:media-progress', (_,phase)=>callback(phase)); },
+  mediaVideo: (file, options) => ipcRenderer.invoke('launcher:personal-media', 'video',
+    { input: require('electron').webUtils.getPathForFile(file), options }),
   init: () => ipcRenderer.invoke('launcher:init'),
   chooseGameRoot: () => ipcRenderer.invoke('launcher:choose-root'),
   scanGameRoots: () => ipcRenderer.invoke('launcher:scan-roots'),
@@ -57,6 +64,7 @@ contextBridge.exposeInMainWorld('launcher', {
   rotatePairingCode: () => ipcRenderer.invoke('launcher:rotate-pairing-code'),
   revokeRemoteDevice: (id) => ipcRenderer.invoke('launcher:revoke-remote-device', id),
   revokeAllRemoteDevices: () => ipcRenderer.invoke('launcher:revoke-all-remote-devices'),
+  openRichLink: url => ipcRenderer.invoke('launcher:open-rich-link', url),
   openRemotePage: () => ipcRenderer.invoke('launcher:open-remote-page'),
   copyText: (value) => ipcRenderer.invoke('launcher:copy-text', value),
   onInstancesUpdated: (callback) => {
@@ -68,6 +76,15 @@ contextBridge.exposeInMainWorld('launcher', {
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on('launcher:background-updated', listener);
     return () => ipcRenderer.removeListener('launcher:background-updated', listener);
+  },
+  hotfixDetails: (force=false) => ipcRenderer.invoke('launcher:hotfix-details',force),
+  hotfixNotices: () => ipcRenderer.invoke('launcher:hotfix-notices'),
+  hotfixAction: (key, op) => ipcRenderer.send('launcher:hotfix-action', key, op),
+  onHotfixProgress: callback => {
+    const listener = (_, jobs) => callback(jobs);
+    ipcRenderer.on('launcher:hotfix-progress', listener);
+    ipcRenderer.send('launcher:hotfix-action', 0, 'sync');
+    return () => ipcRenderer.removeListener('launcher:hotfix-progress', listener);
   },
   onUpdateState: (callback) => {
     const listener = (_event, payload) => callback(payload);

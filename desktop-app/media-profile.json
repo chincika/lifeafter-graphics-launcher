@@ -1,0 +1,46 @@
+{
+  "base": {
+    "length": 476413372,
+    "entries": {
+      "ui.utils.RecordVideoHelper": {
+        "position": 363385380,
+        "length": 19846,
+        "crc": 4087885087
+      },
+      "ui.PanelCaptureBase": {
+        "position": 370021720,
+        "length": 32459,
+        "crc": 2285737747
+      },
+      "ui.PanelPlayerAvatarEdit": {
+        "position": 367458788,
+        "length": 10291,
+        "crc": 43179202
+      },
+      "ui.PanelSaveCapture": {
+        "position": 392585332,
+        "length": 72358,
+        "crc": 4173454690
+      },
+      "ui.PanelPlayerAvatarEditCombine": {
+        "position": 321052440,
+        "length": 45864,
+        "crc": 1318259976
+      },
+      "components.avatar.CaptureComp": {
+        "position": 345729336,
+        "length": 94591,
+        "crc": 3693327414
+      },
+      "ui.PanelBusinessCard": {
+        "position": 312753064,
+        "length": 66938,
+        "crc": 2501300480
+      }
+    }
+  },
+  "overlay": {
+    "length": 38574812,
+    "entries": {}
+  }
+}

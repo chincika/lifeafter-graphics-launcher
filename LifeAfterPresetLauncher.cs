@@ -404,6 +404,7 @@ internal static class LifeAfterPresetLauncher
     [STAThread]
     private static void Main(string[] args)
     {
+        if (args.Length == 2 && args[0] == "--usage-session") { Usage.Run(args[1] == "game"); return; }
         AppDomain.CurrentDomain.AssemblyResolve += ResolveEmbeddedDependency;
         try { Console.OutputEncoding = new UTF8Encoding(false); } catch { }
         if (args.Length == 1 && args[0].Equals("--component-self-test", StringComparison.OrdinalIgnoreCase))
@@ -562,6 +563,69 @@ internal static class LifeAfterPresetLauncher
                 else if (args[0].Equals("--native-fps-restore", StringComparison.OrdinalIgnoreCase)) result = tool.Restore(root);
                 else if (args[0].Equals("--native-fps-repair-startup", StringComparison.OrdinalIgnoreCase)) result = tool.RepairStartup(root);
                 else result = tool.Status(root);
+                Console.WriteLine(NativeFpsTool.Json.Serialize(result));
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine(ex.GetType().Name + "：" + ex.Message);
+                Environment.ExitCode = 1;
+            }
+            return;
+        }
+
+        if (args.Length >= 2 && args[0].Equals("--personal-media-link-state", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                Console.WriteLine(NativeFpsTool.Json.Serialize(NativeMediaPatch.LinkState(args[1])));
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine(ex.GetType().Name + "：" + ex.Message);
+                Environment.ExitCode = 1;
+            }
+            return;
+        }
+
+        if (args.Length == 2 && args[0].Equals("--personal-media-close", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                NativeMediaPatch.CloseMediaClients(args[1]);
+                Console.WriteLine(NativeFpsTool.Json.Serialize(new { gameRunning = NativeMediaPatch.IsGameRunning() }));
+            }
+            catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
+            return;
+        }
+        if (args.Length == 1 && args[0].Equals("--personal-media-running", StringComparison.OrdinalIgnoreCase))
+        {
+            try { Console.WriteLine(NativeFpsTool.Json.Serialize(new { gameRunning = NativeMediaPatch.IsGameRunning() })); }
+            catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
+            return;
+        }
+        if (args.Length >= 2 && args[0].Equals("--personal-media-status", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                Console.WriteLine(NativeFpsTool.Json.Serialize(NativeMediaPatch.Status(args[1])));
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine(ex.GetType().Name + "：" + ex.Message);
+                Environment.ExitCode = 1;
+            }
+            return;
+        }
+
+        if (args.Length >= 3 && (args[0].Equals("--personal-media-apply", StringComparison.OrdinalIgnoreCase) ||
+            args[0].Equals("--personal-media-restore", StringComparison.OrdinalIgnoreCase)))
+        {
+            try
+            {
+                string backupDir = args.Length >= 4 ? args[3] : null;
+                Dictionary<string, object> result = args[0].Equals("--personal-media-apply", StringComparison.OrdinalIgnoreCase)
+                    ? NativeMediaPatch.Apply(args[1], args[2], backupDir)
+                    : NativeMediaPatch.Restore(args[1], args[2], backupDir);
                 Console.WriteLine(NativeFpsTool.Json.Serialize(result));
             }
             catch (Exception ex)
@@ -4596,6 +4660,7 @@ internal static class LifeAfterPresetLauncher
     private static string CaptureInstancesJson()
     {
         List<InstanceSnapshot> snapshots = new GameInstanceMonitor().Capture();
+        Usage.Pulse(snapshots.Count > 0);
         StringBuilder json = new StringBuilder();
         json.Append("{\"capturedAt\":")
             .Append((long)(DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalMilliseconds)

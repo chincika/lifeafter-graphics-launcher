@@ -56,7 +56,7 @@ $output = Join-Path $PSScriptRoot 'backend\LifeAfterBackend.exe'
     /reference:$lz4Assembly `
     /reference:System.Windows.Forms.dll `
     /reference:System.Drawing.dll `
-    /reference:System.Web.Extensions.dll `
+    /reference:System.Security.dll /reference:System.Net.Http.dll /reference:System.Web.Extensions.dll `
     "/resource:$(Join-Path $root 'native-fps-integration\patches\panel.original.bin'),panel.original.bin" `
     "/resource:$(Join-Path $root 'native-fps-integration\patches\panel.v04.bin'),panel.v04.bin" `
     "/resource:$(Join-Path $root 'native-fps-integration\patches\manager.original.bin'),manager.original.bin" `
@@ -67,10 +67,11 @@ $output = Join-Path $PSScriptRoot 'backend\LifeAfterBackend.exe'
     "/resource:$(Join-Path $root 'config-reference\20261213-smooth-graphics\optconfig-graphics.json'),smooth-graphics-optconfig.json" `
     "/resource:$(Join-Path $root 'config-reference\20261213-smooth-graphics\qualityconfig.json'),smooth-graphics-qualityconfig.json" `
     (Join-Path $root 'LifeAfterPresetLauncher.cs') `
-    (Join-Path $root 'BackupRetention.cs') `
+    (Join-Path $root 'Usage.cs') (Join-Path $root 'BackupRetention.cs') `
     (Join-Path $root 'native-fps-integration\NativeFpsTool.cs') `
     (Join-Path $root 'native-fps-integration\NativeFpsAdaptive.cs') `
-    (Join-Path $root 'native-fps-integration\NativeFpsFunctionContracts.cs')
+    (Join-Path $root 'native-fps-integration\NativeFpsFunctionContracts.cs') `
+    (Join-Path $root 'native-media-integration\NativeMediaPatch.cs')
 if ($LASTEXITCODE -ne 0) {
     throw "Backend compilation failed with exit code $LASTEXITCODE"
 }

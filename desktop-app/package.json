@@ -1,6 +1,6 @@
 {
   "name": "lifeafter-graphics-launcher",
-  "version": "3.5.1",
+  "version": "4.0.0",
   "description": "Windows 11 Fluent desktop launcher for LifeAfter graphics profiles",
   "main": "main.js",
   "author": "不与世俗纷争",
@@ -23,6 +23,10 @@
     },
     "files": [
       "main.js",
+      "personal-media.js",
+      "media-profile.json",
+      "personal-media-ipc.js",
+      "personal-video-swap.js",
       "preload.js",
       "history-store.js",
       "instance-identity.js",
@@ -31,6 +35,8 @@
       "installed-update-consent.js",
       "component-public-key.js",
       "component-hotfix.js",
+      "hotfix-progress.js",
+      "window-layout.js",
       "live-update-service.js",
       "updater-hotfix-probe.js",
       "installer-update.js",

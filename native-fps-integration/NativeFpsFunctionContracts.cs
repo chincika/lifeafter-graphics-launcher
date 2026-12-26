@@ -239,9 +239,18 @@ internal sealed partial class NativeFpsTool
         try { records = AdaptiveReadFunctions(module); }
         catch (InvalidDataException) { return; }
         var byName = records.ToLookup(r => r.Name, StringComparer.Ordinal);
+        foreach (bool december17 in new[] { false, true })
         foreach (int profile in onlyProfile >= 0 ? new[] { onlyProfile } : new[] { AdaptiveCurrentFunctions, AdaptiveBrokenCurrentFunctions, AdaptiveIdleFrameFunctions, AdaptiveLegacyFunctions })
         {
-            var groups = AdaptiveTemplates(module.Name, profile).ToLookup(t => t.Name, StringComparer.Ordinal);
+            if (december17 && profile != AdaptiveCurrentFunctions && profile != AdaptiveIdleFrameFunctions) continue;
+            var templates = AdaptiveTemplates(module.Name, profile, december17);
+            AdaptiveTemplate sorted = null;
+            if (module.Name == "panel" && profile == AdaptiveIdleFrameFunctions)
+            {
+                sorted = AdaptiveTemplates(module.Name, profile, december17, true).Single(t => t.Name == "PanelSetting.get_frame_conf");
+                templates.Add(sorted);
+            }
+            var groups = templates.ToLookup(t => t.Name, StringComparer.Ordinal);
             foreach (int state in new[] { 0, 1 })
             {
                 if (profile == AdaptiveIdleFrameFunctions && onlyProfile < 0 && state == 0) continue;
@@ -258,6 +267,8 @@ internal sealed partial class NativeFpsTool
                 }
                 if (matches.Count != groups.Count) continue;
                 module.PatchedRaw = state == 0 ? AdaptiveBuildFunctions(module.Raw, records, matches, profile == AdaptiveBrokenCurrentFunctions) : module.Raw;
+                module.SortedPanel = sorted != null && matches[sorted.Name] == sorted;
+                module.December17 = december17;
                 module.Profile = profile;
                 module.State = state;
                 return;

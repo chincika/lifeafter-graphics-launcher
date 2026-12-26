@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'">
   <meta name="description" content="明日之后本地画质预设、游戏启动、多开调度与实例状态工具。">
   <title>明日之后画质启动器</title>
   <script src="theme.js"></script>
@@ -11,6 +11,10 @@
   <link rel="stylesheet" href="fluent.css">
   <link rel="stylesheet" href="glass.css">
   <link rel="stylesheet" href="installed.css">
+  <link rel="stylesheet" href="personal-media.css">
+  <link rel="stylesheet" href="dialog-text.css">
+  <link rel="stylesheet" href="hotfix-progress.css">
+  <link rel="stylesheet" href="adaptive.css">
 </head>
 <body>
   <svg class="icon-sprite" aria-hidden="true">
@@ -69,6 +73,9 @@
         </button>
         <button class="nav-item nav" data-view="fps" aria-label="帧率解锁">
           <svg aria-hidden="true"><use href="#i-gauge"/></svg><span>帧率解锁</span>
+        </button>
+        <button class="nav-item nav" data-view="media" aria-label="个性化">
+          <svg aria-hidden="true"><use href="#i-image"/></svg><span>个性化</span>
         </button>
         <button class="nav-item nav" data-view="remote" aria-label="后台与远程">
           <svg aria-hidden="true"><use href="#i-wifi"/></svg><span>后台与远程</span>
@@ -243,7 +250,7 @@
       <section id="messagesView" class="view">
         <div class="messages-layout">
           <section class="glass-card panel messages-updates"><div class="section-header"><div><h2>程序更新</h2><p>查看版本状态与更新内容</p></div></div>
-            <div class="messages-content-scroll" tabindex="0" aria-label="程序更新内容"><div id="updatesPanelSlot"></div><div class="release-notes"><h3>版本说明</h3><p id="releaseNotes">检查更新后在这里查看版本说明。</p></div></div>
+            <div class="messages-content-scroll" tabindex="0" aria-label="程序更新内容"><div id="updatesPanelSlot"></div><div class="release-notes"><h3>版本说明</h3><div class="rt-body" tabindex="0" id="releaseNotes">检查更新后在这里查看版本说明。</div></div></div>
           </section>
           <section class="glass-card panel messages-archive"><div class="section-header"><div><h2>公告记录</h2><p>保存在本机的已验证公告</p></div></div>
             <div id="noticeArchiveList" class="notice-list" tabindex="0" aria-label="公告记录列表"><p class="notice-empty">正在读取公告…</p></div>
@@ -520,6 +527,7 @@
         </div>
       </section>
 
+      <section id="mediaView" class="view" aria-label="个性化"></section>
       <section id="remoteView" class="view">
         <div class="remote-page-head">
           <div>
@@ -663,8 +671,27 @@
               <button class="button secondary standard-button" id="noticeHistory">查看公告</button>
             </section>
             <details class="developer-options">
-              <summary><span><b>开发者选项</b><small>高级功能与兼容模式</small></span><svg aria-hidden="true"><use href="#i-chevron"/></svg></summary>
-              <div><p>旧版接管模式会改变原有 120 帧档位的实际目标，适用于需要该模式的情况。</p><button class="button secondary standard-button" id="openLegacyFps">进入接管解锁模式</button></div>
+              <summary><b>开发者选项</b><svg aria-hidden="true"><use href="#i-chevron"/></svg></summary>
+              <div class="dev-row">
+                <svg aria-hidden="true"><use href="#i-refresh"/></svg>
+                <div><b>组件热更新 <span class="dev-tag" id="devSequence" hidden></span></b><small id="devStatus" role="status">展开后读取组件状态</small></div>
+                <div class="dev-actions"><button class="button secondary standard-button" id="devDetails">查看详情</button><button class="button primary accent-button" id="devCheck">检查热更新</button></div>
+              </div>
+              <div id="pm-patch" class="dev-row">
+                <svg aria-hidden="true"><use href="#i-layers"/></svg>
+                <div><b>游戏脚本补丁</b><small id="pm-patch-text" role="status"></small></div>
+                <div class="dev-actions">
+                  <select id="pm-patch-kind" aria-label="脚本补丁类型"><option value="avatar">头像</option><option value="photo">主页照片与营地名片</option></select>
+                  <button class="button secondary standard-button" id="pm-patch-apply" aria-describedby="patchWarning" disabled>手动安装补丁</button>
+                  <button class="button secondary standard-button" id="pm-patch-restore" disabled>还原脚本</button>
+                </div>
+                <div class="dev-warning" id="patchWarning">使用对应功能时会自动安装补丁，无需手动安装。切勿随意安装补丁，以免游戏运行异常。</div>
+              </div>
+              <div class="dev-row">
+                <svg aria-hidden="true"><use href="#i-gauge"/></svg>
+                <div><b>旧版帧率接管</b><small>更改原有 120 帧档位的实际目标。</small></div>
+                <div class="dev-actions"><button class="button secondary standard-button" id="openLegacyFps">进入接管模式</button></div>
+              </div>
             </details>
           </section>
           <aside class="panel about-panel">
@@ -785,7 +812,7 @@
       <h3 id="updatePromptTitle">发现重要更新</h3>
       <p class="update-design-lead">确认后开始下载并安装，更新完成后将自动重启启动器。</p>
       <div class="update-design-version"><span>当前版本 <b id="updatePromptCurrent"></b></span><span aria-hidden="true">→</span><span>新版本 <b id="updatePromptNext"></b></span></div>
-      <div class="update-design-copy"><b>本次更新</b><p id="updatePromptNotes"></p></div>
+      <div class="update-design-copy"><b>本次更新</b><div class="rt-body" tabindex="0" id="updatePromptNotes"></div></div>
       <p class="update-design-hint">暂不更新时，部分功能可能受限；涉及安全策略的功能会在更新前暂停。</p>
       <div class="update-design-actions"><button class="button secondary standard-button" id="postponeUpdate" type="button">暂不更新</button><button class="button primary accent-button" id="confirmUpdate" type="button">立即更新</button></div>
     </section>
@@ -799,11 +826,24 @@
       <div class="update-design-actions"><button class="button secondary standard-button" id="returnToUpdate" type="button">返回更新</button><button class="button primary accent-button" id="acknowledgePostpone" type="button">了解，暂不更新</button></div>
     </section>
   </div>
+  <div class="modal-backdrop dialog-layer" id="pm-modal" hidden>
+    <div class="modal dialog" role="dialog" aria-modal="true" aria-labelledby="pm-title" aria-describedby="pm-body">
+      <div class="modal-icon"><svg aria-hidden="true"><use href="#i-layers"/></svg></div>
+      <h3 id="pm-title"></h3>
+      <div class="rt-body" id="pm-body"></div>
+      <div id="pm-auth" hidden>
+        <label for="pm-phrase">请逐字手动输入以下内容（含中文逗号）</label>
+        <strong id="pm-required"></strong>
+        <input id="pm-phrase" autocomplete="off" spellcheck="false" aria-describedby="pm-required" placeholder="请在这里输入完整确认语句">
+      </div>
+      <div class="modal-actions"><button class="button secondary standard-button" id="pm-later"></button><button class="button primary accent-button" id="pm-ok"></button><button class="button secondary standard-button" id="pm-close-game" hidden>帮我关闭游戏</button></div>
+    </div>
+  </div>
   <div class="modal-backdrop dialog-layer" id="confirmModal" hidden>
     <div class="modal dialog">
       <div class="modal-icon"><svg aria-hidden="true"><use href="#i-layers"/></svg></div>
       <h3 id="modalTitle">继续启动下一个窗口？</h3>
-      <p id="modalMessage"></p>
+      <div class="rt-body" id="modalMessage"></div>
       <div class="modal-actions"><button class="button secondary standard-button" data-result="cancel">取消</button><button class="button primary accent-button" data-result="confirm">继续</button></div>
     </div>
   </div>
@@ -821,7 +861,7 @@
   <div class="modal-backdrop dialog-layer" id="noticeModal" hidden>
     <div class="modal dialog" role="dialog" aria-modal="true" aria-labelledby="noticeTitle">
       <div class="notice-dialog-content" tabindex="0" role="region" aria-label="公告内容">
-        <h3 id="noticeTitle"></h3><p id="noticeBody"></p>
+        <h3 id="noticeTitle"></h3><div class="rt-body" id="noticeBody"></div>
       </div>
       <label id="noticeAgreement"><input type="checkbox" id="noticeCheck"> 我已阅读并同意上述风险告知</label>
       <div class="modal-actions"><button class="button secondary standard-button" id="noticeLater">稍后处理</button><button class="button primary accent-button" id="noticeConfirm">我知道了</button></div>
@@ -838,12 +878,43 @@
   <div class="modal-backdrop dialog-layer" id="archiveNoticeModal" hidden>
     <section class="dialog archive-notice-dialog" role="dialog" aria-modal="true" aria-labelledby="archiveNoticeTitle">
       <div class="notice-dialog-content" tabindex="0" role="region" aria-label="公告内容">
-        <h3 id="archiveNoticeTitle"></h3><p id="archiveNoticeBody"></p>
+        <h3 id="archiveNoticeTitle"></h3><div class="rt-body" id="archiveNoticeBody"></div>
       </div>
       <div class="modal-actions"><button class="button primary accent-button" id="closeArchiveNotice" type="button">关闭</button></div>
     </section>
   </div>
   </div>
+  <div class="modal-backdrop dialog-layer" id="devModal" hidden>
+    <section class="modal dialog" role="dialog" aria-modal="true" aria-labelledby="devTitle">
+      <div class="dev-head"><svg aria-hidden="true"><use href="#i-layers"/></svg>热更新详情<span id="devVersion"></span></div>
+      <h3 id="devTitle">组件热更新</h3>
+      <p id="devTime"></p><div id="devItems"></div>
+      <p id="devMessage">组件与更新器分别检查。发现适用的热更新后，将自动下载并校验。</p>
+      <div class="modal-actions"><button class="button secondary standard-button" id="devClose">关闭</button><button class="button primary accent-button" id="devModalCheck">检查热更新</button></div>
+    </section>
+  </div>
+  <div class="modal-backdrop dialog-layer" id="hfModal" hidden>
+    <section class="modal dialog" role="dialog" aria-modal="true" aria-labelledby="hfTitle" aria-describedby="hfSummary">
+      <div class="hf-label"><svg aria-hidden="true"><use href="#i-refresh"/></svg><span id="hfLabel">组件热更新</span><span id="hfNumber"></span></div>
+      <h3 id="hfTitle" aria-live="polite"></h3>
+      <p id="hfSummary"></p>
+      <div id="hfProgress">
+        <div class="hf-reading"><span id="hfCurrent"></span><strong id="hfPercent"></strong></div>
+        <div id="hfTrack" role="progressbar" aria-label="下载进度" aria-valuemin="0" aria-valuemax="100"><div></div></div>
+        <div id="hfSteps"><span>下载中</span><span>校验文件</span><span>应用更新</span></div>
+      </div>
+      <div id="hfItems" hidden></div>
+      <div id="hfDetails" hidden></div>
+      <div class="modal-actions">
+        <button class="button secondary standard-button" id="hfMore" aria-controls="hfDetails" aria-expanded="false" hidden>查看详情</button>
+        <button class="button primary accent-button" id="hfOK">转入后台</button>
+      </div>
+    </section>
+  </div>
+  <script src="dialog-text.js"></script>
+  <script src="personal-media.js"></script>
   <script src="app.js"></script>
+  <script src="developer.js"></script>
+  <script src="hotfix-progress.js"></script>
 </body>
 </html>

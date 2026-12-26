@@ -85,7 +85,7 @@
 }
 .release-notes { padding: 0 var(--space-lg) var(--space-lg); }
 .release-notes h3 { font-size: 14px; margin: 0 0 8px; }
-.release-notes p { color: var(--color-secondary); font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.release-notes #releaseNotes { color: var(--color-secondary); font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 #instancesModal { background: rgb(15 32 50 / .42); backdrop-filter: blur(1px); }
 .instances-dialog { width: min(620px, calc(100vw - 32px)); max-height: min(640px, calc(100vh - 40px)); padding: 24px; display: flex; flex-direction: column; background: var(--instances-dialog-glass); }
 .instances-dialog[hidden], .archive-notice-dialog[hidden] { display: none; }
@@ -170,11 +170,13 @@
 .update-design-icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: var(--color-accent-soft); color: var(--color-link); }
 .update-design-icon svg { width: 22px; height: 22px; }
 .update-design-icon.warning { background: rgb(247 214 130 / .55); color: #805514; }
-.update-design-lead, .update-design-hint, .update-design-copy p { color: var(--color-secondary); line-height: 1.65; font-size: 13px; }
+.update-design-lead, .update-design-hint, .update-design-copy #updatePromptNotes { color: var(--color-secondary); line-height: 1.65; font-size: 13px; }
 .update-design-version { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 18px 0; padding: 12px 14px; border: 1px solid var(--color-glass-stroke); border-radius: 12px; background: var(--instances-row-glass); }
 .update-design-version span { color: var(--color-secondary); font-size: 12px; }
 .update-design-version b { margin-left: 5px; color: var(--color-ink); font-size: 14px; }
-.update-design-copy p { max-height: 120px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; }
+.update-design-copy #updatePromptNotes { max-height: min(26vh, 220px); overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; }
 .update-design-hint { margin: 18px 0 0; }
 .update-design-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 22px; }
 .update-design-actions .button { min-width: 108px; }
+
+#releaseNotes.rt-formatted,#updatePromptNotes.rt-formatted{white-space:normal}

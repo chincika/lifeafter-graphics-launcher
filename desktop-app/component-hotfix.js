@@ -85,6 +85,12 @@ function verifyEnvelope(envelope, publicKey, profile = 'components') {
       if (total > MAX_TOTAL) throw new Error('组件文件总量超过限制。');
     }
   }
+  if (feed.announcement !== undefined) {
+    const a = feed.announcement;
+    if (!a || typeof a.title !== 'string' || !a.title.trim() || a.title.length > 100 ||
+        typeof a.body !== 'string' || !a.body.trim() || a.body.length > 12000)
+      throw new Error('热更新公告标题或正文无效。');
+  }
   return { feed, payloadHash: digest(payload) };
 }
 function compatible(component, version) {
@@ -121,9 +127,10 @@ async function defaultHealthCheck(dir) {
 
 class ComponentHotfix {
   constructor({ dataDir, currentVersion, publicKey, base, fetchImpl = fetch, healthCheck = defaultHealthCheck,
-    updaterHealthCheck = async () => false, profile = 'components', feedUrls, assetFallback = false, now = Date.now }) {
+    updaterHealthCheck = async () => false, profile = 'components', onProgress, feedUrls, assetFallback = false, now = Date.now }) {
     if (!['components', 'updater'].includes(profile)) throw new Error('组件通道无效。');
     this.profile = profile;
+    this.report = data => { try { onProgress?.(data); } catch {} };
     this.feedUrls = feedUrls || [profile === 'updater' ? UPDATER_FEED_URL : FEED_URL];
     this.assetFallback = assetFallback;
     this.updaterHealthCheck = updaterHealthCheck;
@@ -157,9 +164,26 @@ class ComponentHotfix {
     finally { try { fs.unlinkSync(temp); } catch {} }
     this.state = state;
   }
+  bundledRevision(kind) {
+    return this.base[kind]?.bundledRevision || 0;
+  }
   publicState() {
     return { ...this.status, backendRevision: this.state.active?.backend?.revision || 0,
       rendererRevision: this.state.active?.renderer?.revision || 0 };
+  }
+  announcements() {
+    const entries = Array.isArray(this.state.announcements) ? this.state.announcements.slice(0,20) : [];
+    return entries.flatMap(entry => {
+      try {
+        const {envelope,at}=entry;
+        const {feed,payloadHash} = verifyEnvelope(envelope,this.publicKey,this.profile);
+        if (!feed.announcement || this.state.blocked?.[this.profile==='updater'?'updater':'backend']===feed.sequence || feed.sequence > this.state.highestSequence ||
+            !feed.components.some(c=>compatible(c,this.currentVersion))) return [];
+        return [{id:'hotfix-'+this.profile,version:feed.sequence,digest:payloadHash,
+          type:'notice',hotfix:this.profile,startsAt:at,active:true,
+          title:feed.announcement.title,body:feed.announcement.body}];
+      } catch { return []; }
+    });
   }
   validateRecord(kind, record) {
     if (!record || record.action !== 'apply' || record.baseVersion !== this.currentVersion ||
@@ -182,12 +206,12 @@ class ComponentHotfix {
   }
   resolve(kind) {
     const record = this.state.active?.[kind];
-    if (!record || record.action === 'disable') return null;
+    if (!record || record.action === 'disable' || record.revision <= this.bundledRevision(kind)) return null;
     try { return this.validateRecord(kind, record); }
     catch {
       const previous = this.state.previous?.[kind];
       let fallback = null;
-      try { if (previous?.action === 'apply') fallback = this.validateRecord(kind, previous); } catch {}
+      try { if (previous?.action === 'apply' && previous.revision > this.bundledRevision(kind)) fallback = this.validateRecord(kind, previous); } catch {}
       const active = { ...this.state.active }; const prior = { ...this.state.previous };
       if (fallback) active[kind] = previous; else delete active[kind];
       delete prior[kind];
@@ -256,11 +280,12 @@ class ComponentHotfix {
       fs.rmSync(target, { recursive: true, force: true });
     } catch (error) { if (error.code !== 'ENOENT') throw error; }
   }
-  async download(item, dest) {
+  async download(item, dest, progress) {
     const urls = [item.url];
     if (this.assetFallback) urls.push(`${GITEE_ASSET_ROOT}${new URL(item.url).pathname.slice(ASSET_PREFIX.length)}`);
     let lastError;
     for (const url of urls) {
+      progress?.(0);
       const temp = `${dest}.download`; let opened = false;
       try {
         const response = await this.fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(120000), cache: 'no-store' });
@@ -273,6 +298,7 @@ class ComponentHotfix {
             const bytes = Buffer.from(chunk); size += bytes.length;
             if (size > item.size || size > MAX_ASSET) throw new Error('组件文件长度不符。');
             hash.update(bytes);
+            progress?.(size);
             let offset = 0;
             while (offset < bytes.length) {
               const written = fs.writeSync(fd, bytes, offset, bytes.length - offset);
@@ -291,7 +317,7 @@ class ComponentHotfix {
     }
     throw lastError || new Error('组件下载失败。');
   }
-  async stage(component, envelope, sequence) {
+  async stage(component, envelope, sequence, progress) {
     fs.mkdirSync(this.versions, { recursive: true });
     for (const directory of [this.root, this.versions]) {
       const stat = fs.lstatSync(directory);
@@ -312,7 +338,11 @@ class ComponentHotfix {
         fs.mkdirSync(path.dirname(dest), { recursive: true });
         fs.copyFileSync(source, dest, fs.constants.COPYFILE_EXCL);
       }
-      for (const item of component.files) await this.download(item, path.join(stage, ...item.name.split('/')));
+      for (const item of component.files) {
+        await this.download(item, path.join(stage, ...item.name.split('/')), size => progress?.('download', size));
+        progress?.('received', item.size);
+      }
+      progress?.('verify');
       const record = { action: 'apply', revision: component.revision, sequence, directory, baseVersion: this.currentVersion, envelope };
       fs.renameSync(stage, finalDir); moved = true;
       this.validateRecord(component.id, record);
@@ -327,7 +357,11 @@ class ComponentHotfix {
     if (!force && this.now() - this.lastCheck < INTERVAL) return { ok: true, skipped: true };
     this.lastCheck = this.now();
     this.inFlight = (async () => {
-      const staged = []; let saved = false;
+      const staged = []; let saved = false, snapshot;
+      const emit = patch => {
+        snapshot = { ...snapshot, ...patch };
+        this.report(snapshot);
+      };
       try {
         let envelope, feed, payloadHash, lastError, missing = 0;
         for (const url of this.feedUrls) {
@@ -340,6 +374,7 @@ class ComponentHotfix {
             const candidate = JSON.parse(Buffer.concat(chunks).toString('utf8'));
             const verified = verifyEnvelope(candidate, this.publicKey, this.profile);
             if (verified.feed.sequence < this.state.highestSequence || (verified.feed.sequence === this.state.highestSequence && this.state.payloadHash !== verified.payloadHash)) throw new Error('组件清单序号回退或冲突。');
+            this.source = url === GITEE_FEED_URL || url === GITEE_UPDATER_FEED_URL ? 'Gitee' : 'GitHub';
             envelope = candidate; feed = verified.feed; payloadHash = verified.payloadHash;
             break;
           } catch (error) { lastError = error; }
@@ -350,8 +385,10 @@ class ComponentHotfix {
         }
         const active = { ...this.state.active }, previous = { ...this.state.previous }; const changed = [];
         const blocked = { ...this.state.blocked };
+        const plan = [];
         for (const component of feed.components) {
           if (!compatible(component, this.currentVersion)) continue;
+          if (component.action === 'apply' && component.revision <= this.bundledRevision(component.id)) continue;
           if (blocked[component.id] === feed.sequence) continue;
           const prior = active[component.id];
           if (prior && component.revision < prior.revision) throw new Error('组件修订号回退。');
@@ -359,19 +396,43 @@ class ComponentHotfix {
             if (prior.action === 'disable') continue;
             try { this.validateRecord(component.id, prior); continue; } catch {}
           }
+          plan.push(component);
+        }
+        const items = plan.map(({id,revision,action,files}) => ({
+          id, revision, action, size: (files || []).reduce((n,f) => n + f.size, 0)
+        }));
+        const total = items.reduce((n,item) => n + item.size, 0);
+        let received = 0;
+        for (const [index,component] of plan.entries()) {
+          const prior = active[component.id];
+          emit({profile:this.profile, sequence:feed.sequence, items, index, total, bytes:received, phase:'prepare'});
+          const progress = (phase, size = 0) => {
+            if (phase === 'received') { received += size; return; }
+            const bytes = received + size;
+            if (phase !== snapshot.phase || Math.floor(bytes * 100 / total) !== Math.floor(snapshot.bytes * 100 / total))
+              emit({phase, bytes});
+          };
           previous[component.id] = prior || null;
           if (component.action === 'disable') active[component.id] = { action: 'disable', revision: component.revision, sequence: feed.sequence, baseVersion: this.currentVersion, envelope };
-          else { active[component.id] = await this.stage(component, envelope, feed.sequence); staged.push(active[component.id].directory); }
+          else { active[component.id] = await this.stage(component, envelope, feed.sequence, progress); staged.push(active[component.id].directory); }
           delete blocked[component.id];
           changed.push(component.id);
         }
-        this.save({ schema: 1, highestSequence: feed.sequence, payloadHash, active, previous, blocked });
+        if (snapshot) emit({phase:"apply", bytes:received});
+        let announcements = Array.isArray(this.state.announcements) ? this.state.announcements.filter(a=>a?.envelope) : [];
+        if (changed.length && feed.announcement) {
+          announcements = [{envelope,at:new Date(this.now()).toISOString()},
+            ...announcements.filter(a=>a.envelope.payload!==envelope.payload)].slice(0,20);
+        }
+        this.save({ schema: 1, highestSequence: feed.sequence, payloadHash, active, previous, blocked, announcements });
         saved = true;
         this.status = { state: changed.length ? 'updated' : 'current', message: changed.length ? '组件修复已验证并应用。' : '组件已是最新。', lastCheckedAt: this.now(), changed };
+        if (snapshot) emit({phase:'saved'});
         return { ok: true, changed };
       } catch (error) {
         if (!saved) for (const directory of staged) { try { this.removeOwnedDirectory(path.join(this.versions, directory)); } catch {} }
         this.status = { state: 'error', message: error?.message || String(error), lastCheckedAt: this.now() };
+        if (snapshot) emit({phase:'failed', error:this.status.message});
         return { ok: false, error: this.status.message };
       }
     })();

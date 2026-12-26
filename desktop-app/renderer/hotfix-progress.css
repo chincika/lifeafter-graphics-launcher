@@ -1,0 +1,25 @@
+#hfModal [hidden]{display:none!important}
+#hfModal .dialog{width:432px;max-width:94%;max-height:calc(100vh - 48px);overflow:auto;padding:26px 28px 24px;text-align:left;border-radius:21px;background:linear-gradient(125deg,rgba(240,248,255,.92),rgba(215,234,251,.87));color:#182a3a;--hf-muted:#43586a;--hf-blue:#0064ad;--hf-good:#006743;--hf-line:#21456722;--hf-box:#ffffff75}
+:root[data-theme="dark"] #hfModal .dialog{background:linear-gradient(125deg,#202e40f5,#14273be8);color:#f5faff;--hf-muted:#bdcfe2;--hf-blue:#8acaff;--hf-good:#74e4b9;--hf-line:#d1eaff30;--hf-box:#a1cdf510}
+#hfModal .hf-label{font-size:13px;font-weight:600;color:var(--hf-blue);display:flex;align-items:center;gap:8px}
+#hfNumber{font-weight:500;margin-left:auto;color:var(--hf-muted)}
+#hfModal svg{height:19px;width:19px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#hfModal h3{font-size:22px;line-height:1.4;font-weight:600;margin:14px 0 0;color:inherit}
+#hfModal .hf-reading,#hfSteps,#hfItems div{display:flex;align-items:baseline;justify-content:space-between}
+#hfModal .hf-reading{margin-top:19px;color:var(--hf-muted);font-size:14px}
+#hfModal strong{font-size:22px;color:var(--hf-blue);font-weight:600}
+#hfTrack{background:var(--hf-line);height:7px;border-radius:7px;margin:8px 0 11px}
+#hfTrack div{height:100%;border-radius:inherit;background:linear-gradient(90deg,#006cc4,#0099eb)}
+#hfSteps{color:var(--hf-muted);font-size:13px}
+#hfSteps .hf-active{font-weight:600;color:var(--hf-blue)}
+#hfModal .modal-actions{margin-top:24px;gap:12px}
+#hfModal button{min-height:38px;border-radius:10px}
+#hfMore[hidden]+#hfOK{grid-column:1/-1;justify-self:center;width:48%}
+#hfModal[data-phase="done"] .hf-label,#hfItems .hf-live{color:var(--hf-good)}
+#hfModal[data-phase="failed"] .hf-label{color:var(--color-bad)}
+#hfModal #hfSummary{margin:7px 0 17px;color:var(--hf-muted);font-size:14px}
+#hfItems{padding:12px 15px;background:var(--hf-box);border-radius:11px;font-size:14px}
+#hfItems div+div{border-top:1px solid var(--hf-line);margin-top:10px;padding-top:10px}
+#hfItems span+span,#hfDetails{color:var(--hf-muted)}
+#hfDetails{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.7;margin-top:12px;user-select:text}
+#hfItems div .hf-live{color:var(--hf-good)}

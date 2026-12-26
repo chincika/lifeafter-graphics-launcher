@@ -1,0 +1,33 @@
+/* Dialog text is renderer-owned, including the compact layout on small windows. */
+.rt-body{font-size:14px;color:var(--color-secondary);line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;min-width:0}
+#pm-modal .dialog,#confirmModal .dialog{display:flex;flex-direction:column;max-height:calc(100vh - 42px)}
+#pm-modal .modal-icon,#confirmModal .modal-icon{align-self:center}
+#pm-modal .modal-actions,#confirmModal .modal-actions{flex-shrink:0}
+#pm-modal .rt-body,#confirmModal .rt-body{min-height:0;overflow:auto;scrollbar-width:thin}
+#pm-modal.camp-guide .dialog{width:min(488px,92vw);overflow:clip}
+.rt-body.rt-formatted{white-space:normal;text-align:left;color:var(--color-ink);line-height:1.6}
+.rt-formatted>*{margin:0}
+.rt-formatted>*+*{margin-top:10px}
+.rt-formatted h4{font-size:17px;font-weight:650}
+.rt-formatted ol,.rt-formatted ul{padding-inline-start:1.7em}
+.rt-formatted li+li{margin-top:5px}
+.rt-formatted li::marker{color:var(--color-link);font-weight:700}
+.rt-formatted strong{font-weight:700}
+.rt-formatted em{font-style:italic}
+.rt-formatted hr{border:0;border-top:1px solid var(--color-rule)}
+.rt-formatted svg{width:17px;height:17px;vertical-align:middle;stroke:currentColor;stroke-width:1.8;fill:none;flex:none}
+.rt-formatted .rt-note{display:flex;align-items:flex-start;gap:8px;padding:9px 12px;border-radius:9px;background:color-mix(in srgb,currentColor 9%,transparent)}
+.rt-note svg{margin-top:3px}
+.rt-info,.rt-accent{color:var(--color-link)}
+.rt-warn{color:#933704}
+.rt-success{color:#086340}
+:root[data-theme="dark"] .rt-warn{color:#ffca91}
+:root[data-theme="dark"] .rt-success{color:#8ee4bb}
+.rt-mono{font-family:Consolas,monospace}
+.rt-sans{font-family:"Microsoft YaHei UI",sans-serif}
+.rt-serif{font-family:Georgia,SimSun,serif}
+.rt-image{display:block;max-width:100%;max-height:240px;object-fit:contain;border-radius:8px;margin:6px auto}
+.rt-formatted .rt-link{color:var(--color-link);font:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer;background:none;border:0;padding:0;max-width:100%;overflow-wrap:anywhere;text-align:left}
+.rt-formatted .rt-link:focus-visible{outline:2px solid var(--color-focus)}
+.rt-url{user-select:text}
+@media(max-height:680px){#pm-modal.camp-guide .modal-icon{display:none}}

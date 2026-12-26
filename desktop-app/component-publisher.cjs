@@ -23,6 +23,7 @@ function main() {
   const payload = fs.readFileSync(draftPath);
   const envelope = createEnvelope(payload, fs.readFileSync(keyPath), trustedKey, profile);
   const feed = verifyEnvelope(envelope, trustedKey, profile).feed;
+  if (feed.announcement) console.log('随附热更新公告：'+feed.announcement.title);
   for (const component of feed.components) for (const item of component.files || []) {
     const name = new URL(item.url).pathname.split('/').pop();
     const file = path.join(path.resolve(assetsDir), name);
