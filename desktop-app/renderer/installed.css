@@ -180,3 +180,67 @@
 .update-design-actions .button { min-width: 108px; }
 
 #releaseNotes.rt-formatted,#updatePromptNotes.rt-formatted{white-space:normal}
+
+/* Download source and fixed-height release notes */
+#updatePanel {display:block;margin:0;padding:18px 22px 12px; color:var(--color-ink);font-size:14px}
+#updatePanel svg, #updateSource svg {width:16px;height:16px}
+#updatePanel .ver,#updatePanel .line,.checknow,#updatePanel .picker {display:flex;align-items:center;gap:12px}
+#updatePanel small, #updateSource small{display:block;font-size:12px;color:var(--color-secondary);margin-top:4px;font-weight:400;line-height:1.45}
+#updatePanel .circle{display:grid;place-items:center;width:34px;height:34px;background:#15a0741a;color:#108361;border-radius:50%}
+#updatePanel .circle svg{width:21px;height:21px}
+.checknow{margin-left:auto;gap:6px;border:0;background:#066ab9;color:white;padding:0 15px;height:35px;font-weight:500;font-size:13px;border-radius:8px}
+#updatePanel .fields{display:grid;grid-template-columns: .84fr 1.16fr;gap:14px;margin:19px 0 14px;font-size:12px;color:var(--color-secondary)}
+#updatePanel .picker{margin-top:6px;height:36px;justify-content:space-between;background:var(--color-glass-control);border:1px solid var(--color-rule);border-radius:8px;padding:0 12px;color:var(--color-ink);font-size:13px}
+#updatePanel .picker svg{transform:rotate(90deg)}
+#updatePanel .line{border-radius:10px;background:#197ad50d;padding:12px;gap:10px}
+#updatePanel .line strong{font-size:13px;font-weight:600}
+.routeicon,#detectDownload{color:var(--color-link);display:flex}
+#detectDownload{margin-left:auto;font-size:12px;white-space:nowrap}
+
+#updatePanel .picker{width:100%;min-width:0;display:flex;appearance:base-select;background-image:none}
+#updatePanel .fields label{min-width:0}
+#updatePanel .ver>span,#checkForUpdates{flex:none;white-space:nowrap}
+#updatePanel .update-copy{min-width:0;flex:1}
+#updatePanel .update-copy b,#updatePanel .update-copy small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#detectDownload{background:none;border:none;padding:0;cursor:pointer}
+#detectDownload:hover{text-decoration:underline}
+#updatePanel button:disabled,.thread-options button:disabled{opacity:.6;cursor:default}
+#updatePanel .picker::picker(select){appearance:base-select;border:1px solid var(--color-rule);border-radius:11px;padding:5px;background:#f8fbfff7;backdrop-filter:blur(32px);box-shadow:0 10px 34px #142e5129;color:var(--color-ink);margin-block:5px}
+#updateSource::picker(select){
+  min-width:268px;
+  position-area:block-end span-inline-start;
+  justify-self:end;
+  position-try-fallbacks:flip-block;
+}
+#updatePanel .picker option{gap:9px;padding:8px 10px;border-radius:7px;font-size:13px}
+#updatePanel .picker option:checked,#updatePanel .picker option:hover{background:#197ad51a;color:var(--color-link)}
+#updateSource option small{margin-top:1px}
+#updateSource selectedcontent small{display:none}
+#updatePanel .picker::picker-icon{font-size:11px}
+[data-theme=dark] #updatePanel .picker::picker(select){background:#203144fa}
+[data-theme=dark] #updatePanel .circle{color:#63deb4;background:#5bddae24}
+[data-theme=dark] #updatePanel .line{background:#63aeff14}
+[data-theme=dark] #checkForUpdates{background:#8ecbff;color:#0f293d}
+.messages-content-scroll,.messages-content-scroll .release-notes{display:flex;flex-direction:column;min-height:0;overflow:hidden;scrollbar-gutter:auto}
+.messages-content-scroll .release-notes{flex:1}
+#updatesPanelSlot{flex:none}
+#releaseNotes{min-height:0;flex:1;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-gutter:stable}
+#releaseNotes ul{padding-left:18px}
+@media(max-height:740px){
+  #updatePanel{padding:9px 16px}
+  #updatePanel .fields{margin:9px 0}
+  #updatePanel .line{padding:8px}
+}
+.thread-options{display:flex;border:1px solid var(--color-rule);border-radius:9px;padding:3px;background:var(--color-glass-control)}
+.thread-options button{font:inherit;color:inherit;border:0;background:transparent;border-radius:6px;width:36px;height:28px;cursor:pointer}
+.thread-options button:hover{background:var(--color-rule)}
+.thread-options button[aria-pressed=true]{background:var(--color-link);color:white}
+[data-theme=dark] .thread-options button[aria-pressed=true]{color:#10283b}
+
+#updatePanel .download-reading{display:flex;align-items:center;gap:10px;min-height:18px;margin-top:4px}
+#updatePanel .download-reading[hidden],#updatePanel #updateDetail[hidden]{display:none}
+#updatePanel .update-progress{flex:1;min-width:0;margin:0;height:4px}
+#updatePanel #updateProgress{background:var(--color-link)}
+#downloadSpeed{min-width:86px;text-align:right;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--color-link);white-space:nowrap}
+#updatePanel .checknow.loading{min-width:84px;justify-content:center}
+#hfPercent{font-variant-numeric:tabular-nums;white-space:nowrap}

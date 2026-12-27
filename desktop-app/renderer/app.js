@@ -404,6 +404,33 @@ function renderHistoryRecordingState(enabled = historyEnabled) {
   }
 }
 
+const sourceNames = { auto: '自动选择', cnb: 'CNB 国内 CDN 加速', github: 'GitHub', gitee: 'Gitee' };
+let detecting = false;
+async function detectDownload(force = false) {
+  if (!window.launcher.detectDownload || detecting || !updateState || ['checking', 'downloading', 'installing'].includes(updateState.phase) || (!force && (updateState.updateSource || 'auto') !== 'auto')) return;
+  detecting = true;
+  const button = $('#detectDownload');
+  button.disabled = true;
+  button.textContent = '检测中…';
+  try {
+    const result = await window.launcher.detectDownload(force);
+    if (result && result.updateSource === updateState.updateSource) renderUpdateState(result);
+  } catch {
+    setActivity('网络检测未完成', '请稍后重试', 'error');
+  } finally {
+    detecting = false;
+    button.disabled = ['checking', 'downloading', 'installing'].includes(updateState.phase);
+    button.textContent = updateState.updateSource === 'auto' ? '重新检测' : '测试连接';
+  }
+}
+
+function formatDownloadSpeed(rate) {
+  if (!Number.isFinite(rate) || rate < 0) return '';
+  if (rate < 1024) return Math.round(rate) + ' B/s';
+  if (rate < 1048576) return (rate / 1024).toFixed(1) + ' KiB/s';
+  return (rate / 1048576).toFixed(2) + ' MiB/s';
+}
+
 function renderUpdateState(state) {
   if (!state) return;
   updateState = state;
@@ -414,11 +441,30 @@ function renderUpdateState(state) {
   const currentVersion = state.currentVersion || '2.8.0';
   $('#aboutVersion').textContent = `v${currentVersion}`;
   $('#sidebarVersion').textContent = `v${currentVersion}`;
-  $('#updateStatus').textContent = state.message || '尚未检查更新';
+  const status = state.phase === 'current' ? '已是最新版本' : state.message || '尚未检查更新';
+  $('#updateStatus').textContent = state.phase === 'downloading' ? status.replace(/ · \d+%$/, '') : status;
   $('#updateProgress').style.width = `${Math.max(0, Math.min(100, Number(state.progress) || 0))}%`;
   frequency.value = state.frequency || 'startup';
   frequency.disabled = busyPhases.has(state.phase);
   source.value = state.updateSource || 'auto';
+  const auto = source.value === 'auto';
+  const downloading = ['downloading', 'downloaded', 'installing'].includes(state.phase);
+  const route = state.downloadRoute;
+  const active = downloading && sourceNames[state.activeSource] && state.activeSource || (auto ? route?.source : source.value);
+  $('#routeName').textContent = active ? (auto ? '已自动选择 ' : '已指定 ') + sourceNames[active] : '自动选择下载源';
+  $('#routeDetail').textContent = downloading && route && route.source !== active
+    ? '原线路不可用，已切换下载源' : route?.detail || (auto ? '根据地区、系统代理和实测速度选择' : '仅使用所选下载源，不自动切换');
+  $('#detectDownload').disabled = detecting || busyPhases.has(state.phase);
+  if (!detecting) $('#detectDownload').textContent = auto ? '重新检测' : '测试连接';
+  for (const control of document.querySelectorAll('[data-threads]')) {
+    control.setAttribute('aria-pressed', String(Number(control.dataset.threads) === (state.cnbThreads || 8)));
+    control.disabled = state.phase === 'downloading';
+  }
+  $('#updatePanel .circle use').setAttribute('href', state.phase === 'current' ? '#i-check' : '#i-refresh');
+  const receiving = state.phase === 'downloading';
+  $('#updatePanel .download-reading').hidden = !receiving;
+  $('#updateDetail').hidden = receiving;
+  $('#downloadSpeed').textContent = receiving ? formatDownloadSpeed(state.bytesPerSecond) : '';
   source.disabled = busyPhases.has(state.phase);
   button.disabled = busyPhases.has(state.phase);
   button.classList.toggle('loading', busyPhases.has(state.phase));
@@ -436,13 +482,13 @@ function renderUpdateState(state) {
   } else {
     details.push(state.installKind === 'installed' ? '从所选更新源获取并校验安装包' : '从所选更新源获取并校验便携版');
   }
-  if (state.activeSource) details.push(`来源 ${state.activeSource === 'gitee' ? 'Gitee' : 'GitHub'}`);
+  if (!state.error) details.unshift('当前版本 v' + currentVersion);
   if (!state.automaticInstallSupported && state.phase === 'available') {
     details.push('当前运行方式不支持自动安装');
   }
   if (state.lastInstallResult?.success === false) details.push('上次更新未完成，可重试或手动安装');
   if (state.components?.state === 'updated' || state.components?.state === 'rollback') details.push(state.components.message);
-  $('#updateDetail').textContent = details.join(' · ');
+  $('#updateDetail').title = $('#updateDetail').textContent = details.join(' · ');
   renderReleaseNotes($('#releaseNotes'), state.releaseNotes || '暂无版本说明。');
   maybeShowInstalledUpdate(state);
 }
@@ -532,7 +578,8 @@ async function setUpdateSource(source) {
       return;
     }
     renderUpdateState(result.data);
-    setActivity('下载源已调整', { auto: '自动选择', github: 'GitHub', gitee: 'Gitee' }[source]);
+    setActivity('下载源已调整', sourceNames[source]);
+    if (source === 'auto') detectDownload();
   } catch (error) {
     renderUpdateState(updateState);
     setActivity('无法切换下载源', error?.message || String(error), 'error');
@@ -1905,7 +1952,10 @@ function switchView(view) {
   location.hidden = fpsMode || view === 'messages';
   $('#fpsTakeoverPill').hidden = view !== 'legacyFps';
   $('.main').scrollTo({ top: 0, behavior: 'instant' });
-  if (view === 'messages') refreshNoticeLists().catch(() => {});
+  if (view === 'messages') {
+    refreshNoticeLists().catch(() => {});
+    detectDownload();
+  }
   if (view === 'history') loadHistory(currentHistoryRange, true);
   if (view === 'fps') loadNativeFpsStatus(true);
   if (view === 'legacyFps') { loadFpsStatus(true); ensureFpsConsent().catch(error => setActivity('免责声明加载失败', error.message, 'error')); }
@@ -1961,7 +2011,9 @@ async function initialize() {
     renderBackgroundState(state);
   });
   unsubscribeUpdate = window.launcher.onUpdateState?.(state => {
+    const checked = updateState?.phase === 'checking' && state.phase !== 'checking';
     renderUpdateState(state);
+    if (checked && $('#messagesView').classList.contains('active')) detectDownload();
   });
 }
 
@@ -2033,6 +2085,17 @@ $('#updateFrequency').addEventListener('change', event =>
   setUpdateFrequency(event.currentTarget.value));
 $('#updateSource').addEventListener('change', event =>
   setUpdateSource(event.currentTarget.value));
+$('#detectDownload').addEventListener('click', () => detectDownload(true));
+$('.thread-options').addEventListener('click', async event => {
+  const count = Number(event.target.dataset.threads);
+  if (!count) return;
+  try {
+    const result = await window.launcher.setCnbThreads(count);
+    if (!result.ok) throw Error(result.error);
+    renderUpdateState(result.data);
+    setActivity('CNB 下载线程已调整', count + ' 线程，下次下载生效');
+  } catch (error) { setActivity('无法修改线程数', error.message, 'error'); }
+});
 $('#checkForUpdates').addEventListener('click', checkForUpdatesNow);
 $('#postponeUpdate').addEventListener('click', showUpdateDeclinedWarning);
 $('#returnToUpdate').addEventListener('click', returnToUpdatePrompt);

@@ -2,7 +2,7 @@
 
 一个用于切换《明日之后》PC 端画质配置、帧率解锁、个性化设置、多开游戏并监控实例状态的 Windows 启动器。
 
-[下载 4.0.0 安装版（GitHub）](https://github.com/chincika/lifeafter-graphics-launcher/releases/latest) · [Gitee 发行页](https://gitee.com/byssfz04/lifeafter-graphics-launcher/releases)
+[下载 4.1.0 安装版（CNB 国内 CDN）](https://cnb.cool/chincika/lifeafter-graphics-launcher/-/releases/download/v4.1.0/LifeAfterLauncher-Setup-4.1.0.exe) · [GitHub 发行页](https://github.com/chincika/lifeafter-graphics-launcher/releases/latest) · [Gitee 发行页](https://gitee.com/byssfz04/lifeafter-graphics-launcher/releases)
 
 
 
@@ -40,7 +40,7 @@ GitHub 地址：https://github.com/chincika/lifeafter-graphics-launcher
 - 每次启动都检查 GitHub 更新和签名公告。安装版的版本更新经用户确认后下载，通过 SHA-256 校验后执行升级。
 ## 使用方式
 
-前往 [GitHub 最新正式发行](https://github.com/chincika/lifeafter-graphics-launcher/releases/latest)，下载并运行 `LifeAfterLauncher-Setup-4.0.0.exe`，按提示选择安装目录。也可在启动器中选择 Gitee 更新源；[Gitee 发行页](https://gitee.com/byssfz04/lifeafter-graphics-launcher/releases)提供安装包分卷，启动器会自动下载、合并并校验。旧单文件版已停止维护，请使用安装版。首次启动会导入能够识别的旧设置和备份。
+使用顶部 CNB 国内下载链接，或前往 [GitHub 最新正式发行](https://github.com/chincika/lifeafter-graphics-launcher/releases/latest)，下载并运行 `LifeAfterLauncher-Setup-4.1.0.exe`，按提示选择安装目录。4.1.0 起可在「消息与更新」选择自动、CNB、GitHub 或 Gitee。[Gitee 发行页](https://gitee.com/byssfz04/lifeafter-graphics-launcher/releases)提供安装包分卷，启动器会自动下载、合并并校验。旧单文件版已停止维护，请使用安装版。首次启动会导入能够识别的旧设置和备份。
 
 ## 编译安装版
 
@@ -57,6 +57,6 @@ npm run installer
 
 ## 版本
 
-当前正式版为 v4.0.0。
+当前正式版为 v4.1.0。
 
 完整更新内容见 [CHANGELOG.md](CHANGELOG.md)。

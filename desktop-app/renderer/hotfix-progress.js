@@ -42,7 +42,8 @@
     if(!job.finished){
       const value=job.total?Math.floor(100*job.bytes/job.total):0;
       part('Current').textContent=names[job.items[job.index].id]+' · 第 '+(job.index+1)+' 项，共 '+job.items.length+' 项';
-      part('Percent').textContent=job.total?value+'%':'';
+      const speed=job.phase==='download'?formatDownloadSpeed(job.bytesPerSecond):'';
+      part('Percent').textContent=[speed,job.total?value+'%':''].filter(Boolean).join(' · ');
       part('Track').hidden=!job.total;
       part('Track').setAttribute('aria-valuenow',value);
       part('Track').firstElementChild.style.width=value+'%';

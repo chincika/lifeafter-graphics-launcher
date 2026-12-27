@@ -250,7 +250,7 @@
       <section id="messagesView" class="view">
         <div class="messages-layout">
           <section class="glass-card panel messages-updates"><div class="section-header"><div><h2>程序更新</h2><p>查看版本状态与更新内容</p></div></div>
-            <div class="messages-content-scroll" tabindex="0" aria-label="程序更新内容"><div id="updatesPanelSlot"></div><div class="release-notes"><h3>版本说明</h3><div class="rt-body" tabindex="0" id="releaseNotes">检查更新后在这里查看版本说明。</div></div></div>
+            <div class="messages-content-scroll" aria-label="程序更新内容"><div id="updatesPanelSlot"></div><div class="release-notes"><h3>版本说明</h3><div class="rt-body" tabindex="0" id="releaseNotes">检查更新后在这里查看版本说明。</div></div></div>
           </section>
           <section class="glass-card panel messages-archive"><div class="section-header"><div><h2>公告记录</h2><p>保存在本机的已验证公告</p></div></div>
             <div id="noticeArchiveList" class="notice-list" tabindex="0" aria-label="公告记录列表"><p class="notice-empty">正在读取公告…</p></div>
@@ -644,31 +644,43 @@
               </div>
             </div>
             <section class="update-panel" id="updatePanel">
-              <span class="update-icon"><svg aria-hidden="true"><use href="#i-refresh"/></svg></span>
-              <div class="update-copy">
-                <b id="updateStatus">正在读取更新设置…</b>
-                <small id="updateDetail">正在读取更新状态</small>
-                <div class="update-progress"><i id="updateProgress"></i></div>
+              <div class="ver">
+                <span class="circle"><svg aria-hidden="true"><use href="#i-refresh"/></svg></span>
+                <div class="update-copy">
+                  <b id="updateStatus">正在读取更新设置…</b>
+                  <small id="updateDetail"></small>
+                  <div class="download-reading" hidden>
+                    <div class="update-progress"><i id="updateProgress"></i></div>
+                    <span id="downloadSpeed" aria-label="下载速度"></span>
+                  </div>
+                </div>
+                <button class="checknow" id="checkForUpdates"><svg aria-hidden="true"><use href="#i-refresh"/></svg>立即检查</button>
+                <button hidden id="noticeHistory">查看公告</button>
               </div>
-              <label class="update-frequency">
-                <small>检查频率</small>
-                <select id="updateFrequency">
-                  <option value="startup">仅启动时</option>
-                  <option value="daily">启动时及每天</option>
-                  <option value="weekly">启动时及每周</option>
-                  <option value="monthly">启动时及每月</option>
-                </select>
-              </label>
-              <label class="update-frequency update-source">
-                <small>下载源</small>
-                <select id="updateSource">
-                  <option value="auto">自动切换</option>
-                  <option value="github">GitHub</option>
-                  <option value="gitee">Gitee</option>
-                </select>
-              </label>
-              <button class="button secondary standard-button" id="checkForUpdates"><svg aria-hidden="true"><use href="#i-refresh"/></svg>立即检查</button>
-              <button class="button secondary standard-button" id="noticeHistory">查看公告</button>
+              <div class="fields">
+                <label>检查频率
+                  <select class="picker" id="updateFrequency">
+                    <option value="startup">仅启动时</option>
+                    <option value="daily">启动时及每天</option>
+                    <option value="weekly">启动时及每周</option>
+                    <option value="monthly">启动时及每月</option>
+                  </select>
+                </label>
+                <label>下载源
+                  <select class="picker" id="updateSource">
+                    <button><selectedcontent></selectedcontent></button>
+                    <option value="auto"><span>自动选择<small>根据地区、系统代理和实测速度选择</small></span></option>
+                    <option value="cnb"><span>CNB 国内 CDN 加速<small>中国大陆首选</small></span></option>
+                    <option value="github"><span>GitHub<small>项目主仓库</small></span></option>
+                    <option value="gitee"><span>Gitee<small>国内备用源</small></span></option>
+                  </select>
+                </label>
+              </div>
+              <div class="line">
+                <span class="routeicon"><svg aria-hidden="true"><use href="#i-wifi"/></svg></span>
+                <div aria-live="polite"><strong id="routeName"></strong><small id="routeDetail"></small></div>
+                <button class="test" id="detectDownload">重新检测</button>
+              </div>
             </section>
             <details class="developer-options">
               <summary><b>开发者选项</b><svg aria-hidden="true"><use href="#i-chevron"/></svg></summary>
@@ -676,6 +688,11 @@
                 <svg aria-hidden="true"><use href="#i-refresh"/></svg>
                 <div><b>组件热更新 <span class="dev-tag" id="devSequence" hidden></span></b><small id="devStatus" role="status">展开后读取组件状态</small></div>
                 <div class="dev-actions"><button class="button secondary standard-button" id="devDetails">查看详情</button><button class="button primary accent-button" id="devCheck">检查热更新</button></div>
+              </div>
+              <div class="dev-row">
+                <svg aria-hidden="true"><use href="#i-wifi"/></svg>
+                <div><b>CNB 下载线程</b><small>默认 8 线程。服务器限制并发时自动降档，仅本次生效。</small></div>
+                <div class="thread-options" role="group" aria-label="CNB 下载线程"><button aria-pressed="false" data-threads="1">1</button><button aria-pressed="false" data-threads="2">2</button><button aria-pressed="false" data-threads="4">4</button><button aria-pressed="true" data-threads="8">8</button><button aria-pressed="false" data-threads="16">16</button></div>
               </div>
               <div id="pm-patch" class="dev-row">
                 <svg aria-hidden="true"><use href="#i-layers"/></svg>

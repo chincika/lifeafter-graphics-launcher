@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
-const { isNewerVersion } = require('./update-service');
+const { isNewerVersion, createDownloadMeter } = require('./update-service');
 
 const run = promisify(execFile);
 const FEED_URL = 'https://github.com/chincika/lifeafter-graphics-launcher/releases/download/launcher-components/components.json';
@@ -285,14 +285,16 @@ class ComponentHotfix {
     if (this.assetFallback) urls.push(`${GITEE_ASSET_ROOT}${new URL(item.url).pathname.slice(ASSET_PREFIX.length)}`);
     let lastError;
     for (const url of urls) {
-      progress?.(0);
+      progress?.(0, null);
+      let size = 0;
+      const meter = createDownloadMeter(rate => progress?.(size, rate));
       const temp = `${dest}.download`; let opened = false;
       try {
         const response = await this.fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(120000), cache: 'no-store' });
         if (!response.ok || !response.body) throw new Error(`组件下载失败：HTTP ${response.status}`);
         fs.mkdirSync(path.dirname(dest), { recursive: true });
         const fd = fs.openSync(temp, 'wx'); opened = true;
-        let size = 0; const hash = crypto.createHash('sha256');
+        const hash = crypto.createHash('sha256');
         try {
           for await (const chunk of response.body) {
             const bytes = Buffer.from(chunk); size += bytes.length;
@@ -313,7 +315,7 @@ class ComponentHotfix {
       } catch (error) {
         lastError = error;
         if (opened) try { fs.unlinkSync(temp); } catch {}
-      }
+      } finally { meter.stop(); }
     }
     throw lastError || new Error('组件下载失败。');
   }
@@ -339,7 +341,7 @@ class ComponentHotfix {
         fs.copyFileSync(source, dest, fs.constants.COPYFILE_EXCL);
       }
       for (const item of component.files) {
-        await this.download(item, path.join(stage, ...item.name.split('/')), size => progress?.('download', size));
+        await this.download(item, path.join(stage, ...item.name.split('/')), (size, rate) => progress?.('download', size, rate));
         progress?.('received', item.size);
       }
       progress?.('verify');
@@ -406,11 +408,12 @@ class ComponentHotfix {
         for (const [index,component] of plan.entries()) {
           const prior = active[component.id];
           emit({profile:this.profile, sequence:feed.sequence, items, index, total, bytes:received, phase:'prepare'});
-          const progress = (phase, size = 0) => {
+          const progress = (phase, size = 0, rate) => {
             if (phase === 'received') { received += size; return; }
             const bytes = received + size;
-            if (phase !== snapshot.phase || Math.floor(bytes * 100 / total) !== Math.floor(snapshot.bytes * 100 / total))
-              emit({phase, bytes});
+            const bytesPerSecond = phase !== 'download' ? null : rate === undefined ? snapshot.bytesPerSecond : rate;
+            if (bytesPerSecond !== snapshot.bytesPerSecond || phase !== snapshot.phase || Math.floor(bytes * 100 / total) !== Math.floor(snapshot.bytes * 100 / total))
+              emit({phase, bytes, bytesPerSecond});
           };
           previous[component.id] = prior || null;
           if (component.action === 'disable') active[component.id] = { action: 'disable', revision: component.revision, sequence: feed.sequence, baseVersion: this.currentVersion, envelope };

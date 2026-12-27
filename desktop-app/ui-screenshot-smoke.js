@@ -103,7 +103,7 @@ let historyEnabled = true;
 let updateFrequency = 'startup';
 let updateSource = 'auto';
 const updateState = {
-  phase: 'current',
+  phase: 'current', updateSource: 'auto',
     currentVersion: '3.1.0',
     latestVersion: '3.1.0',
   progress: 100,
@@ -203,6 +203,15 @@ ipcMain.handle('launcher:get-update-state', async () => ({
 ipcMain.handle('launcher:set-update-frequency', async (_event, frequency) => {
   updateFrequency = frequency;
   return { ok: true, data: { ...updateState, frequency: updateFrequency, updateSource } };
+});
+ipcMain.handle('launcher:personal-media', () => ({ ok: true, data: { gameRunning: false } }));
+ipcMain.handle('launcher:hotfix-details', () => ({ checkedAt: Date.now(), items: [] }));
+ipcMain.handle('launcher:hotfix-notices', () => []);
+ipcMain.handle('launcher:detect-download', () => ({ ...updateState, updateSource, frequency: updateFrequency,
+  downloadRoute: { source: 'cnb', detail: '中国大陆 · GitHub 直连 · CNB 不可用时尝试 Gitee' } }));
+ipcMain.handle('launcher:set-cnb-threads', (_event, count) => {
+  updateState.cnbThreads = count;
+  return { ok: true, data: { ...updateState, updateSource, frequency: updateFrequency } };
 });
 ipcMain.handle('launcher:set-update-source', async (_event, source) => {
   updateSource = source;
@@ -439,43 +448,68 @@ app.whenReady().then(async () => {
   await win.webContents.executeJavaScript("document.querySelector('#closeInstances').click(); switchView('multi')");
   const multiVisible = await win.webContents.executeJavaScript("document.querySelector('#multiView').classList.contains('active') && document.querySelector('#multiView').contains(document.querySelector('#plansCard'))");
   if (!multiVisible) throw Error('Multi-launch controls are not in their own view');
+  smokeNotices = [...smokeNotices, ...smokeNotices.map(n => ({...n, id:n.id + '-more'}))];
   await win.webContents.executeJavaScript("switchView('messages')");
   const messagesVisible = await win.webContents.executeJavaScript("document.querySelector('#messagesView').classList.contains('active') && document.querySelector('#messagesView').contains(document.querySelector('#updatePanel'))");
   if (!messagesVisible) throw Error('Update panel is not in the messages view');
   await win.webContents.executeJavaScript("document.querySelector('#releaseNotes').textContent = '很长的版本说明。'.repeat(600)");
+  for (const [width, height] of [[1280,820],[1920,1080],[1120,720]]) {
+  win.setSize(width,height);
+  await new Promise(resolve => setTimeout(resolve, 200));
+  await win.webContents.executeJavaScript("document.querySelector('#updateSource').showPicker()", true);
+  await new Promise(resolve => setTimeout(resolve, 150));
+  const anchored = await win.webContents.executeJavaScript(`(() => {
+    const select = document.querySelector('#updateSource');
+    const field = select.getBoundingClientRect();
+    const first = select.options[0].getBoundingClientRect();
+    const last = select.options[select.options.length - 1].getBoundingClientRect();
+    return select.matches(':open') && first.width > 0 && Math.abs(first.right - field.right) <= 10 &&
+      Math.min(Math.abs(first.top - field.bottom), Math.abs(field.top - last.bottom)) <= 15;
+  })()`);
+  if (!anchored) throw Error('Download menu detached from selector at ' + width);
+  win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+  win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+  await new Promise(resolve => setTimeout(resolve, 100));
   const messagesScroll = await win.webContents.executeJavaScript(`(() => {
-    const left = document.querySelector('.messages-content-scroll'), right = document.querySelector('#noticeArchiveList');
+    const left = document.querySelector('#releaseNotes'), right = document.querySelector('#noticeArchiveList');
     const a = document.querySelector('.messages-updates').getBoundingClientRect(), b = document.querySelector('.messages-archive').getBoundingClientRect();
     left.scrollTop = left.scrollHeight; const leftOnly = left.scrollTop > 0 && right.scrollTop === 0;
     left.scrollTop = 0; right.scrollTop = right.scrollHeight; const rightOnly = right.scrollTop > 0 && left.scrollTop === 0;
-    right.scrollTop = 0; return leftOnly && rightOnly && Math.abs(a.bottom - b.bottom) < 2 && Math.abs(a.top - b.top) < 2;
+    right.scrollTop = 0; return {leftOnly,rightOnly,lh:left.clientHeight,ls:left.scrollHeight,rh:right.clientHeight,rs:right.scrollHeight,aligned:Math.abs(a.bottom - b.bottom) < 2 && Math.abs(a.top - b.top) < 2};
   })()`);
-  if (!messagesScroll) throw Error('Message panels did not scroll independently at equal height');
+  if (!messagesScroll.leftOnly || !messagesScroll.rightOnly || messagesScroll.lh < 60 || !messagesScroll.aligned) throw Error('Message panels did not scroll independently at equal height ' + width + JSON.stringify(messagesScroll));
+  if (process.env.LAUNCHER_SOURCE_COMPACT_SCREENSHOT) {
+    fs.writeFileSync(path.join(path.dirname(process.env.LAUNCHER_SOURCE_COMPACT_SCREENSHOT), 'notes-'+width+'.png'), (await win.webContents.capturePage()).toPNG());
+  }
+  }
   win.setSize(1120, 720);
   await new Promise(resolve => setTimeout(resolve, 200));
   const updateSourceLayout = await win.webContents.executeJavaScript(`(() => {
     const input = document.querySelector('#updateSource'), frequency = document.querySelector('#updateFrequency');
     const parent = document.querySelector('#updatePanel');
     const r = input.getBoundingClientRect(), p = parent.getBoundingClientRect();
-    const controls = [frequency, input, document.querySelector('#checkForUpdates'), document.querySelector('#noticeHistory')];
+    const controls = [frequency, input, document.querySelector('#checkForUpdates')];
     const rectangles = controls.map(element => element.getBoundingClientRect());
     const aligned = rectangles.every(a => rectangles.every(b => Math.abs(a.top - b.top) > 10 || Math.abs(a.bottom - b.bottom) <= 2));
     const compactRows = Math.abs(rectangles[0].top - rectangles[1].top) <= 2 &&
-      Math.abs(rectangles[2].top - rectangles[3].top) <= 2 && rectangles[2].top >= rectangles[0].bottom;
+      rectangles[2].bottom <= rectangles[0].top;
     const canvas = document.createElement('canvas'), context = canvas.getContext('2d');
     context.font = getComputedStyle(input).font;
-    const selectedTextFits = context.measureText(input.selectedOptions[0].textContent).width + 40 <= input.clientWidth;
+    const selectedTextFits = context.measureText(input.selectedOptions[0].firstElementChild.firstChild.textContent).width + 40 <= input.clientWidth;
     return { label: input.closest('label').textContent.includes('下载源'), value: input.value,
       options: [...input.options].map(option => option.value), fits: r.left >= p.left && r.right <= p.right && r.width >= 100,
       scrollFits: parent.scrollWidth <= parent.clientWidth + 1, aligned, compactRows, selectedTextFits };
   })()`);
   if (!updateSourceLayout.label || updateSourceLayout.value !== 'auto' || !updateSourceLayout.fits || !updateSourceLayout.scrollFits ||
       !updateSourceLayout.aligned || !updateSourceLayout.compactRows || !updateSourceLayout.selectedTextFits ||
-      updateSourceLayout.options.join(',') !== 'auto,github,gitee') throw Error(`Update source control mismatch: ${JSON.stringify(updateSourceLayout)}`);
+      updateSourceLayout.options.join(',') !== 'auto,cnb,github,gitee') throw Error(`Update source control mismatch: ${JSON.stringify(updateSourceLayout)}`);
   if (process.env.LAUNCHER_SOURCE_COMPACT_SCREENSHOT) {
     win.webContents.invalidate(); await new Promise(resolve => setTimeout(resolve, 100));
     fs.writeFileSync(path.resolve(process.env.LAUNCHER_SOURCE_COMPACT_SCREENSHOT), (await win.webContents.capturePage()).toPNG());
   }
+  await win.webContents.executeJavaScript("document.querySelector('#updateSource').value = 'cnb'; document.querySelector('#updateSource').dispatchEvent(new Event('change', {bubbles:true}))");
+  await new Promise(resolve => setTimeout(resolve, 100));
+  if (updateSource !== 'cnb' || !await win.webContents.executeJavaScript("document.querySelector('#routeName').textContent.includes('已指定 CNB')")) throw Error('CNB selection failed');
   await win.webContents.executeJavaScript("document.querySelector('#updateSource').value = 'gitee'; document.querySelector('#updateSource').dispatchEvent(new Event('change', {bubbles: true}))");
   await new Promise(resolve => setTimeout(resolve, 100));
   if (updateSource !== 'gitee' || !await win.webContents.executeJavaScript("document.querySelector('#updateSource').value === 'gitee'")) throw Error('Update source selection did not persist');
@@ -487,6 +521,40 @@ app.whenReady().then(async () => {
   await new Promise(resolve => setTimeout(resolve, 250));
   fs.writeFileSync(path.resolve(process.env.LAUNCHER_MESSAGES_UI_SCREENSHOT || path.join(__dirname, 'ui-smoke-messages.png')), (await win.webContents.capturePage()).toPNG());
 
+  await win.webContents.executeJavaScript("document.querySelector('[data-threads=\\\"16\\\"]').click()");
+  await new Promise(resolve => setTimeout(resolve, 100));
+  if (updateState.cnbThreads !== 16) throw Error('CNB thread control failed');
+  const checkSpeed = async (width,height) => {
+    win.setSize(width,height);
+    await new Promise(resolve => setTimeout(resolve, 200));
+    const fits = await win.webContents.executeJavaScript(`(() => {
+      renderUpdateState({...updateState, currentVersion:'4.0.0', updateSource:'auto', phase:'downloading',
+        activeSource:'cnb', bytesPerSecond:42402956, progress:67, message:'正在下载 · CNB · 8 线程 · 67%',
+        downloadRoute:{source:'cnb',detail:'中国大陆 · GitHub 直连 · CNB 不可用时尝试 Gitee'}});
+      const speed = document.querySelector('#downloadSpeed');
+      const track = document.querySelector('.update-progress').getBoundingClientRect();
+      const panel = document.querySelector('#updatePanel');
+      return speed.textContent === '40.44 MiB/s' && track.width > 64 && track.right < speed.getBoundingClientRect().left &&
+        panel.scrollWidth <= panel.clientWidth + 1 && formatDownloadSpeed(2048) === '2.0 KiB/s' && formatDownloadSpeed(0) === '0 B/s';
+    })()`);
+    if (!fits) throw Error('Download speed layout mismatch at ' + width);
+    if (process.env.LAUNCHER_SOURCE_COMPACT_SCREENSHOT) {
+      await new Promise(resolve => setTimeout(resolve, 150));
+      const img = await win.webContents.capturePage();
+      fs.writeFileSync(path.join(path.dirname(process.env.LAUNCHER_SOURCE_COMPACT_SCREENSHOT),'speed-'+width+'.png'), img.toPNG());
+    }
+  };
+  await checkSpeed(1120,720);
+  await checkSpeed(1280,820);
+  await checkSpeed(1920,1080);
+  await win.webContents.executeJavaScript('renderUpdateState({...updateState,phase:"current",progress:100})');
+  if (!await win.webContents.executeJavaScript("document.querySelector('.download-reading').hidden && !document.querySelector('#downloadSpeed').textContent")) throw Error('Download speed did not clear');
+  win.webContents.send('launcher:hotfix-progress', [{ key: 20, profile: 'components', sequence: 1,
+    items: [{ id: 'backend' }], index: 0, phase: 'download', total: 1000, bytes: 245, bytesPerSecond: 512000 }]);
+  await new Promise(resolve => setTimeout(resolve, 160));
+  if (!await win.webContents.executeJavaScript("!document.querySelector('#hfModal').hidden && document.querySelector('#hfPercent').textContent === '500.0 KiB/s · 24%'")) throw Error('Hotfix speed not visible');
+  win.webContents.send('launcher:hotfix-progress', []);
+  await new Promise(resolve => setTimeout(resolve, 100));
   // Exercise the real archive-row click paths with the maximum supported body
   // length. Both expired and active notices must be readable in a compact window.
   const noticeTail = '\n公告末尾 END-TAIL';
@@ -509,7 +577,7 @@ app.whenReady().then(async () => {
     const dialog = modal.querySelector('.dialog');
     const content = modal.querySelector('.notice-dialog-content');
     const title = content?.querySelector('h3');
-    const body = content?.querySelector('p');
+    const body = content?.querySelector('.rt-body');
     const button = modal.querySelector('.modal-actions button');
     const rect = element => element?.getBoundingClientRect().toJSON();
     return { visible: !modal.hidden, dialog: rect(dialog), content: rect(content), title: rect(title), button: rect(button),
@@ -546,8 +614,8 @@ app.whenReady().then(async () => {
     const scrolled = await win.webContents.executeJavaScript(`(() => {
       const content = document.querySelector('#${modalId} .notice-dialog-content');
       content.scrollTop = content.scrollHeight;
-      const p = content.querySelector('p'), range = document.createRange();
-      range.setStart(p.firstChild, p.firstChild.length - 8); range.setEnd(p.firstChild, p.firstChild.length);
+      const p = content.querySelector('.rt-body'), range = document.createRange();
+      range.setStart(p.lastChild, p.lastChild.length - 8); range.setEnd(p.lastChild, p.lastChild.length);
       const tail = range.getBoundingClientRect(), box = content.getBoundingClientRect();
       return { top: content.scrollTop, tailVisible: tail.top >= box.top && tail.bottom <= box.bottom + 1 };
     })()`);

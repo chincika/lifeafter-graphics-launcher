@@ -52,6 +52,8 @@ contextBridge.exposeInMainWorld('launcher', {
   getUpdateState: () => ipcRenderer.invoke('launcher:get-update-state'),
   setUpdateFrequency: (frequency) =>
     ipcRenderer.invoke('launcher:set-update-frequency', frequency),
+  detectDownload: force => ipcRenderer.invoke('launcher:detect-download', force),
+  setCnbThreads: count => ipcRenderer.invoke('launcher:set-cnb-threads', count),
   setUpdateSource: (source) => ipcRenderer.invoke('launcher:set-update-source', source),
   checkForUpdates: () => ipcRenderer.invoke('launcher:check-for-updates'),
   confirmInstalledUpdate: () => ipcRenderer.invoke('launcher:confirm-installed-update'),

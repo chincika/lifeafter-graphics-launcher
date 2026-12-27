@@ -16,6 +16,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   trustedDevices: [],
   updateFrequency: 'startup',
   updateSource: 'auto',
+  cnbThreads: 8,
   lastUpdateCheckAt: 0,
   primaryAccount: '',
   processPolicies: DEFAULT_PROCESS_POLICIES
@@ -55,7 +56,8 @@ class SettingsStore {
       updateFrequency: ['startup', 'daily', 'weekly', 'monthly'].includes(value.updateFrequency)
         ? value.updateFrequency
         : DEFAULT_SETTINGS.updateFrequency,
-      updateSource: ['auto', 'github', 'gitee'].includes(value.updateSource)
+      cnbThreads: [1, 2, 4, 8, 16].includes(value.cnbThreads) ? value.cnbThreads : 8,
+      updateSource: ['auto', 'cnb', 'github', 'gitee'].includes(value.updateSource)
         ? value.updateSource
         : DEFAULT_SETTINGS.updateSource,
       lastUpdateCheckAt: Math.max(0, Number(value.lastUpdateCheckAt) || 0),

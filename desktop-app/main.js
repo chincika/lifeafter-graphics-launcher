@@ -7,6 +7,7 @@ const {
   Menu,
   nativeImage,
   net,
+  session,
   shell,
   Tray,
   utilityProcess
@@ -86,6 +87,8 @@ let settingsStore = null;
 let monitorService = null;
 let processSchedulingService = null;
 let lanServer = null;
+const { DownloadRouter } = require('./download-router');
+let downloadRouter;
 let updateService = null;
 let componentHotfix = null;
 let updaterHotfix = null;
@@ -314,6 +317,7 @@ function publicUpdateState() {
       error: ''
     }),
     frequency: settings.updateFrequency || 'startup',
+    cnbThreads: settings.cnbThreads || 8,
     updateSource: settings.updateSource || 'auto',
     ...(installKind() === 'installed' ? installedUpdateConsent.publicState() : { awaitingConsent: false }),
     mandatory: Boolean(requiredSecurityUpdate()),
@@ -1275,16 +1279,37 @@ ipcMain.handle('launcher:set-update-frequency', (_event, frequency) => {
   return { ok: true, data: publicUpdateState() };
 });
 
+ipcMain.handle('launcher:set-cnb-threads', (_event, count) => {
+  if (![1, 2, 4, 8, 16].includes(count) || updateConsentInFlight || updateService?.publicState().phase === 'downloading') {
+    return { ok: false, error: '当前无法修改下载线程。' };
+  }
+  settingsStore.update({ cnbThreads: count });
+  broadcastUpdateState();
+  return { ok: true, data: publicUpdateState() };
+});
+
+ipcMain.handle('launcher:detect-download', async (_event, force) => {
+  const source = settingsStore.get().updateSource;
+  if (!downloadRouter || (!force && source !== 'auto')) return null;
+  const version = updateService.publicState().latestVersion || app.getVersion();
+  const route = await downloadRouter.detect(source, version, force === true);
+  if (source === settingsStore.get().updateSource && !updateConsentInFlight &&
+      version === (updateService.publicState().latestVersion || app.getVersion())) {
+    updateService.updateState({ downloadRoute: route });
+  }
+  return publicUpdateState();
+});
+
 ipcMain.handle('launcher:set-update-source', (_event, source) => {
   const value = String(source || '');
-  if (!['auto', 'github', 'gitee'].includes(value)) return { ok: false, error: '不支持的更新源。' };
+  if (!['auto', 'cnb', 'github', 'gitee'].includes(value)) return { ok: false, error: '不支持的更新源。' };
   if (updateCheckInFlight || updateConsentInFlight || updateInstallationScheduled ||
       ['checking', 'downloading', 'installing'].includes(updateService?.publicState().phase)) {
     return { ok: false, error: '更新正在进行，请稍后切换更新源。' };
   }
   settingsStore.update({ updateSource: value });
   installedUpdateConsent.clear();
-  updateService.updateState({ phase: 'idle', latestVersion: '', releaseUrl: '', releaseNotes: '',
+  updateService.updateState({ phase: 'idle', latestVersion: '', releaseUrl: '', releaseNotes: '', downloadRoute: null,
     progress: 0, message: '尚未检查更新', error: '', activeSource: '' });
   broadcastUpdateState();
   activatePendingUpdater();
@@ -1455,7 +1480,17 @@ app.whenReady().then(async () => {
     smokeUpdateDownloads += 1;
     return new Response(smokeUpdateBytes, { status: 200 });
   } : (...args) => net.fetch(...args);
+  if (!isRuntimeSmoke && installKind() === 'installed') {
+    downloadRouter = new DownloadRouter({
+      fetch: updateFetch,
+      threads: () => settingsStore.get().cnbThreads,
+      proxy: url => session.defaultSession.resolveProxy(url),
+      worker: (index, url, init) => session.fromPartition('cnb-' + index, { cache: false }).fetch(url, init),
+      getMirror: async () => (await new UpdateService(updateOptions).selectCompleteGiteeRelease()).asset
+    });
+  }
   const updateOptions = {
+    router: downloadRouter,
     currentVersion: app.getVersion(),
     installKind: installKind(),
     repo: 'chincika/lifeafter-graphics-launcher',

@@ -4,6 +4,211 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { Readable } = require('node:stream');
 
+const RANGE_SIZE = 4 * 1024 * 1024;
+const SLOW_RATE = 512 * 1024;
+
+// One meter per transfer attempt. Count network reads across all workers,
+// independently of ordered writes, percentage changes and connection probes.
+function createDownloadMeter(publish) {
+  let bytes = 0;
+  let previous = { time: performance.now(), bytes };
+  let latest = previous;
+  const timer = setInterval(() => {
+    const now = performance.now();
+    const rate = Math.round((bytes - previous.bytes) * 1000 / Math.max(1, now - previous.time));
+    previous = latest;
+    latest = { time: now, bytes };
+    publish(rate);
+  }, 500);
+  return {
+    add(count) { bytes += count; },
+    stop() { clearInterval(timer); }
+  };
+}
+
+function publicProxyAsset(asset, version, digest) {
+  // Never forward API calls, signed redirect URLs, credentials or checksum files.
+  const name = `LifeAfterLauncher-Setup-${version}.exe`;
+  const url = `https://github.com/chincika/lifeafter-graphics-launcher/releases/download/v${version}/${name}`;
+  if (!parseVersion(version) || asset.name !== name || asset.browser_download_url !== url ||
+      !/^[a-f0-9]{64}$/i.test(digest) || asset.parts || !Number.isSafeInteger(asset.size) || asset.size <= 0) return null;
+  return { source: 'gh-proxy', name, size: asset.size, browser_download_url: `https://gh-proxy.com/${url}` };
+}
+
+// Keep the updater self-contained: live patches can only import Node builtins.
+async function* transfer(service, asset, signal, range, onBytes) {
+  const controller = new AbortController();
+  const requestSignal = AbortSignal.any([signal, controller.signal]);
+  const timer = setTimeout(() => controller.abort(new Error('下载连接超时。')), 15000);
+  try {
+    const headers = { Accept: 'application/octet-stream', 'User-Agent': `lifeafter-graphics-launcher/${service.currentVersion}` };
+    if (range) headers.Range = `bytes=${range.start}-${range.end}`;
+    const response = await service.fetch(asset.browser_download_url, {
+      headers, credentials: 'omit', redirect: 'follow', signal: requestSignal, cache: 'no-store'
+    });
+    timer.refresh();
+    const partial = range && response.status === 206;
+    if (!response.body || (!partial && (response.status !== 200 || range?.start > 0))) {
+      throw Object.assign(new Error(`更新下载失败：HTTP ${response.status}`), { status: response.status });
+    }
+    if (partial && response.headers.get('content-range') !== `bytes ${range.start}-${range.end}/${asset.size}`) {
+      throw new Error('下载分段位置不匹配。');
+    }
+    const total = partial ? range.end - range.start + 1 : Number(asset.size) || Number(response.headers.get('content-length')) || 0;
+    let received = 0;
+    for await (const bytes of Readable.fromWeb(response.body, { signal: requestSignal })) {
+      timer.refresh();
+      received += bytes.length;
+      if (total && received > total) throw new Error('更新文件超出预期大小。');
+      onBytes?.(bytes.length);
+      yield { bytes, total, partial };
+    }
+    if (!received || (total && received !== total)) throw new Error('更新文件大小不完整。');
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+  }
+}
+
+// Write disjoint ranges directly to disk. A failed round is drained before
+// resuming its unfinished ranges with fewer connections.
+async function downloadCnb(service, asset, output, signal, onBytes) {
+  const requested = service.router.threads();
+  let count = [1, 2, 4, 8, 16].includes(requested) ? requested : 8;
+  let size = Number(asset.size);
+  if (count > 1 && !size) {
+    const controller = new AbortController();
+    try {
+      const response = await service.fetch(asset.browser_download_url, {
+        credentials: 'omit', cache: 'no-store', headers: { Range: 'bytes=0-0' },
+        signal: AbortSignal.any([controller.signal, signal, AbortSignal.timeout(5000)])
+      });
+      if (response.status === 206) size = Number(response.headers.get('content-range')?.match(/^bytes 0-0\/(\d+)$/)?.[1]);
+    } catch { /* A normal GET is still possible. */ } finally { controller.abort(); }
+  }
+  if (!Number.isSafeInteger(size) || size < count) count = 1;
+  const ranges = Array.from({ length: count }, (_, i) => ({
+    start: Math.floor(size * i / count), end: Math.floor(size * (i + 1) / count) - 1
+  }));
+  let received = 0;
+  function report(total) {
+    const progress = total ? Math.min(99, Math.floor(received * 100 / total)) : 0;
+    if (service.state.progress !== progress || service.state.activeThreads !== count) {
+      const mode = (count < requested ? '已降至 ' : '') + count + ' 线程';
+      service.updateState({ progress, activeThreads: count, message: '正在下载 · CNB · ' + mode + ' · ' + progress + '%' });
+    }
+  }
+  async function write(range, combined, worker) {
+    let position = range?.start || 0;
+    const client = range && service.router.worker ? { currentVersion: service.currentVersion,
+      fetch: (...args) => service.router.worker(worker, ...args) } : service;
+    for await (const { bytes, total, partial } of transfer(client, { ...asset, size }, combined, range, onBytes)) {
+      if (range && !partial) throw Object.assign(Error('不支持分段下载'), { status: 200 });
+      for (let offset = 0; offset < bytes.length;) {
+        const { bytesWritten } = await output.write(bytes, offset, bytes.length - offset, position);
+        if (!bytesWritten) throw Error('安装包写入失败');
+        offset += bytesWritten;
+        position += bytesWritten;
+        received += bytesWritten;
+        if (range) range.start = position;
+      }
+      report(size || total);
+    }
+  }
+  while (count > 1) {
+    signal.throwIfAborted();
+    report(size);
+    const queue = ranges.filter(r => r.start <= r.end);
+    const controller = new AbortController();
+    const combined = AbortSignal.any([controller.signal, signal]);
+    const jobs = Array.from({ length: Math.min(queue.length, count) }, async (_, i) => {
+      while (queue.length && !combined.aborted) await write(queue.shift(), combined, i);
+    });
+    try {
+      await Promise.all(jobs);
+      return received;
+    } catch (error) {
+      controller.abort();
+      await Promise.allSettled(jobs);
+      if (error.code === 'ENOSPC' || [401, 404, 410].includes(error.status)) throw error;
+      count = [200, 416].includes(error.status) ? 1 : count / 2;
+      if (error.status === 429) await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+  }
+  signal.throwIfAborted();
+  received = 0;
+  await output.truncate(0);
+  report(size);
+  await write(null, signal);
+  return received;
+}
+
+async function readRange(service, asset, signal, start, onBytes) {
+  const range = { start, end: Math.min(start + RANGE_SIZE, asset.size) - 1 };
+  for (let attempt = 0; ; attempt++) {
+    const chunks = [];
+    try {
+      for await (const { bytes } of transfer(service, asset, signal, range, onBytes)) chunks.push(bytes);
+      return Buffer.concat(chunks);
+    } catch (error) {
+      if (signal.aborted || attempt) throw error;
+    }
+  }
+}
+
+// A server ignoring Range can supply the entire file on the first request.
+// Queue only two following ranges and always feed the existing hash in order.
+async function* githubChunks(service, asset, signal, onBytes) {
+  const controller = new AbortController();
+  const combined = AbortSignal.any([signal, controller.signal]);
+  const pending = [];
+  let next = RANGE_SIZE;
+  function fill() {
+    while (pending.length < 2 && next < asset.size) {
+      pending.push(readRange(service, asset, combined, next, onBytes)
+        .then(bytes => ({ bytes }), error => ({ error })));
+      next += RANGE_SIZE;
+    }
+  }
+  try {
+    const first = [];
+    let ranged;
+    try {
+      for await (const chunk of transfer(service, asset, combined, { start: 0, end: RANGE_SIZE - 1 }, onBytes)) {
+        if (!chunk.partial) ranged = false;
+        if (chunk.partial && !ranged) {
+          ranged = true;
+          fill();
+        }
+        if (ranged) first.push(chunk.bytes);
+        else yield chunk;
+      }
+    } catch (error) {
+      if (combined.aborted || ranged === false || (error.status && ![400, 416, 501].includes(error.status))) throw error;
+      if (ranged) {
+        first.length = 0;
+        first.push(await readRange(service, asset, combined, 0, onBytes));
+      } else {
+        // Some gateways reject Range outright.
+        yield* transfer(service, asset, combined, null, onBytes);
+        return;
+      }
+    }
+    for (const bytes of first) yield { bytes, total: asset.size };
+    first.length = 0;
+    while (pending.length) {
+      const current = pending.shift();
+      fill();
+      const result = await current;
+      if (result.error) throw result.error;
+      yield { bytes: result.bytes, total: asset.size };
+    }
+  } finally {
+    controller.abort();
+    await Promise.all(pending);
+  }
+}
+
 const UPDATE_INTERVALS = Object.freeze({
   startup: 0,
   daily: 24 * 60 * 60 * 1000,
@@ -190,7 +395,8 @@ class UpdateService {
     this.currentVersion = String(options.currentVersion || '0.0.0');
     this.repo = String(options.repo);
     this.giteeRepo = String(options.giteeRepo || '');
-    this.source = ['auto', 'github', 'gitee'].includes(options.source) ? options.source : 'github';
+    this.router = options.router;
+    this.source = ['auto', 'cnb', 'github', 'gitee'].includes(options.source) ? options.source : 'github';
     this.installKind = options.installKind === 'installed' ? 'installed' : 'portable';
     this.dataDir = options.dataDir;
     this.fetch = options.fetchImpl || globalThis.fetch;
@@ -394,15 +600,17 @@ class UpdateService {
   }
 
   async check({ allowSameVersion = false, source = this.source } = {}) {
-    const selected = ['auto', 'github', 'gitee'].includes(source) ? source : 'github';
-    const providers = selected === 'auto' && this.installKind === 'installed' && this.giteeRepo
-      ? ['github', 'gitee'] : [selected === 'auto' ? 'github' : selected];
+    const selected = ['auto', 'cnb', 'github', 'gitee'].includes(source) ? source : 'github';
+    const automaticMetadata = selected === 'auto' || selected === 'cnb';
+    const providers = automaticMetadata && this.installKind === 'installed' && this.giteeRepo
+      ? ['github', 'gitee'] : [automaticMetadata ? 'github' : selected];
     const errors = [];
-    this.updateState({ phase: 'checking', progress: 0, message: '正在检查更新…', error: '', activeSource: '' });
+    this.updateState({ phase: 'checking', progress: 0, message: '正在检查更新…', error: '', activeSource: '', activeThreads: 0 });
     for (const provider of providers) {
       try {
         const result = await this.checkProvider(provider, allowSameVersion);
-        if (result.asset && selected === 'auto' && provider === 'github') result.asset.autoFallback = true;
+        if (result.asset && this.router && automaticMetadata && this.installKind === 'installed') result.asset.preference = selected;
+        else if (result.asset && selected === 'auto' && provider === 'github') result.asset.autoFallback = true;
         return result;
       } catch (error) {
         errors.push(error?.message || String(error));
@@ -412,23 +620,99 @@ class UpdateService {
     return { ok: false, error, state: this.updateState({ phase: 'error', message: '检查更新失败', error }) };
   }
 
-  async download(asset, expectedDigest, latestVersion) {
-    const result = await this.downloadAsset(asset, expectedDigest, latestVersion);
-    if (result.ok || asset.source !== 'github' || !asset.autoFallback || !this.giteeRepo) return result;
-    try {
-      const fallback = await this.checkProvider('gitee', true);
-      const fallbackVersion = String(fallback.release?.tag_name || '').replace(/^v/i, '');
-      if (!fallback.updateAvailable || fallbackVersion !== latestVersion || fallback.expectedDigest !== String(expectedDigest).toUpperCase()) {
-        throw new Error('Gitee 版本或安装包校验值与当前更新不一致。');
+  async matchingMirror(expectedDigest, version) {
+    const mirror = await this.selectCompleteGiteeRelease();
+    if (String(mirror.release.tag_name).replace(/^v/i, '') !== version ||
+        mirror.expectedDigest !== String(expectedDigest).toUpperCase()) {
+      throw new Error('Gitee 版本或安装包校验值与当前更新不一致。');
+    }
+    return mirror.asset;
+  }
+
+  async sampleRate(candidate, parent) {
+    const signal = AbortSignal.any([parent, AbortSignal.timeout(6000)]);
+    const file = candidate.parts?.[0] || candidate;
+    const sample = 512 * 1024;
+    const range = ['gh-proxy', 'cnb'].includes(candidate.source) ? { start: 0, end: sample - 1 } : null;
+    const before = Date.now();
+    let sampled = 0;
+    for await (const { bytes } of transfer(this, file, signal, range)) {
+      sampled += bytes.length;
+      if (sampled >= sample) break;
+    }
+    return sampled * 1000 / Math.max(1, Date.now() - before);
+  }
+
+  async monitoredDownload(asset, digest, version, alternatives) {
+    const controller = new AbortController();
+    let received = 0;
+    let faster;
+    const started = Date.now();
+    const rate = () => received * 1000 / Math.max(1, Date.now() - started);
+    const slow = () => !controller.signal.aborted && received < asset.size / 5 && rate() < SLOW_RATE;
+    const probe = async resolveAsset => {
+      if (!slow()) return;
+      const candidate = await resolveAsset();
+      if (!slow()) return;
+      const speed = await this.sampleRate(candidate, controller.signal);
+      if (slow() && speed > 1.5 * rate()) {
+        faster = { candidate, resolveAsset };
+        controller.abort();
       }
-      return await this.downloadAsset(fallback.asset, expectedDigest, latestVersion);
-    } catch (error) {
-      const message = `${result.error}；${error?.message || String(error)}`;
-      return { ok: false, error: message, state: this.updateState({ phase: 'error', message: '更新下载失败', error: message }) };
+    };
+    const timer = asset.size >= 2 * RANGE_SIZE && setTimeout(() => {
+      // Keep downloading while each alternative independently proves usable.
+      for (const resolveAsset of alternatives) probe(resolveAsset).catch(() => {});
+    }, 12000);
+    try {
+      const result = await this.downloadAsset(asset, digest, version, {
+        signal: controller.signal, onBytes: n => { received += n; }, retrying: true
+      });
+      return { result, faster };
+    } finally {
+      clearTimeout(timer);
+      controller.abort();
     }
   }
 
-  async downloadAsset(asset, expectedDigest, latestVersion) {
+  async download(asset, expectedDigest, latestVersion) {
+    if (this.router && asset.preference && this.installKind === 'installed') {
+      return this.router.download(this, asset, expectedDigest, latestVersion);
+    }
+    if (asset.source !== 'github' || !asset.autoFallback || this.installKind !== 'installed') {
+      return this.downloadAsset(asset, expectedDigest, latestVersion);
+    }
+    const proxy = publicProxyAsset(asset, latestVersion, expectedDigest);
+    const routes = [() => asset];
+    if (proxy) routes.push(() => proxy);
+    if (this.giteeRepo) routes.push(() => this.matchingMirror(expectedDigest, latestVersion));
+    let result;
+    while (routes.length) {
+      const resolveAsset = routes.shift();
+      try {
+        const current = await resolveAsset();
+        if (!routes.length) return await this.downloadAsset(current, expectedDigest, latestVersion);
+        const attempt = await this.monitoredDownload(current, expectedDigest, latestVersion, routes.slice());
+        result = attempt.result;
+        if (result.ok) return result;
+        if (attempt.faster) {
+          routes.splice(routes.indexOf(attempt.faster.resolveAsset), 1);
+          const switched = await this.downloadAsset(attempt.faster.candidate, expectedDigest, latestVersion, { retrying: true });
+          if (switched.ok) return switched;
+          // If a fast sample led to an unusable download, recover the original route once.
+          result = await this.downloadAsset(current, expectedDigest, latestVersion, { retrying: routes.length > 0 });
+          if (result.ok || !routes.length) return result;
+        }
+      } catch (error) {
+        const message = [result?.error, error?.message || String(error)].filter(Boolean).join('；');
+        return { ok: false, error: message, state: this.updateState({ phase: 'error', message: '更新下载失败', error: message }) };
+      }
+    }
+    return result;
+  }
+
+  async downloadAsset(asset, expectedDigest, latestVersion, options = {}) {
+    const { signal = new AbortController().signal, retrying } = options;
     const updateDir = path.join(this.dataDir, 'updates', `v${latestVersion}`);
     fs.mkdirSync(updateDir, { recursive: true });
     const partialPath = path.join(updateDir, `${path.basename(asset.name)}.partial`);
@@ -454,10 +738,14 @@ class UpdateService {
       }
     } catch {
     }
+    const route = asset.source === 'gh-proxy' ? '（GH-Proxy 加速）' : '';
     this.updateState({
       phase: 'downloading',
+      bytesPerSecond: null,
+      activeThreads: 0,
+      activeSource: asset.source || this.state.activeSource,
       progress: 0,
-      message: `正在下载 v${latestVersion}…`,
+      message: `正在下载${route} v${latestVersion}…`,
       error: ''
     });
     try {
@@ -465,17 +753,24 @@ class UpdateService {
       const segments = Array.isArray(asset.parts) ? asset.parts : [asset];
       let receivedTotal = 0;
       const output = await fs.promises.open(partialPath, 'w');
+      const meter = createDownloadMeter(bytesPerSecond => {
+        if (this.state.bytesPerSecond !== bytesPerSecond) this.updateState({ bytesPerSecond });
+      });
+      const onBytes = count => {
+        meter.add(count);
+        options.onBytes?.(count);
+      };
       try {
-        for (let index = 0; index < segments.length; index++) {
-          const response = await this.fetch(segments[index].browser_download_url, {
-            headers: { Accept: 'application/octet-stream', 'User-Agent': `lifeafter-graphics-launcher/${this.currentVersion}` },
-            redirect: 'follow'
-          });
-          if (!response.ok || !response.body) throw new Error(`更新下载失败：HTTP ${response.status}`);
-          const total = Math.max(0, Number(segments[index].size) || Number(response.headers.get('content-length')) || 0);
+        if (asset.source === 'cnb') {
+          receivedTotal = await downloadCnb(this, asset, output, signal, onBytes);
+        } else for (let index = 0; index < segments.length; index++) {
+          const parallel = asset.source === 'github' && this.installKind === 'installed' &&
+            !asset.parts && Number.isSafeInteger(asset.size) && asset.size >= 2 * RANGE_SIZE;
+          const stream = parallel ? githubChunks(this, asset, signal, onBytes)
+            : transfer(this, segments[index], signal, null, onBytes);
           let received = 0;
-          for await (const value of Readable.fromWeb(response.body)) {
-            const chunk = Buffer.from(value); received += chunk.length; receivedTotal += chunk.length; hash.update(chunk);
+          for await (const { bytes: chunk, total } of stream) {
+            received += chunk.length; receivedTotal += chunk.length; hash.update(chunk);
             let offset = 0;
             while (offset < chunk.length) {
               const { bytesWritten } = await output.write(chunk, offset, chunk.length - offset);
@@ -484,15 +779,17 @@ class UpdateService {
             }
             const fraction = total ? Math.min(1, received / total) : 0;
             const progress = Math.min(99, Math.floor((index + fraction) / segments.length * 100));
-            if (progress !== this.state.progress) this.updateState({ progress, message: `正在下载 v${latestVersion} · ${progress}%` });
+            if (progress !== this.state.progress) this.updateState({ progress, message: `正在下载${route} v${latestVersion} · ${progress}%` });
           }
-          if (total && received !== total) throw new Error(`更新文件大小不完整：应为 ${total} 字节，实际 ${received} 字节。`);
         }
       } finally {
+        meter.stop();
         await output.close();
+        this.updateState({ bytesPerSecond: null });
       }
       if (Number(asset.size) > 0 && receivedTotal !== Number(asset.size)) throw new Error('更新文件总大小不完整。');
-      const actualDigest = hash.digest('hex').toUpperCase();
+      this.updateState({ message: '正在校验安装包…', progress: 99 });
+      const actualDigest = asset.source === 'cnb' ? await sha256File(partialPath) : hash.digest('hex').toUpperCase();
       if (actualDigest !== normalizedDigest) {
         throw new Error('更新文件 SHA-256 校验失败，已拒绝安装。');
       }
@@ -514,6 +811,7 @@ class UpdateService {
         if (fs.existsSync(partialPath)) fs.unlinkSync(partialPath);
       } catch {
       }
+      if (retrying) return { ok: false, error: error?.message || String(error) };
       return {
         ok: false,
         error: error?.message || String(error),
@@ -689,6 +987,7 @@ function schedulePortableReplacement({
 }
 
 module.exports = {
+  createDownloadMeter,
   UPDATE_INTERVALS,
   UpdateService,
   cleanupUpdateCache,
