@@ -70,8 +70,8 @@ jobs:
           assert g['target_commitish']==sha
           for release in (g,d):
               assets={a['name']:a for a in release['assets']}
-              assert assets[name]['size']==23488836 and assets['SHA256SUMS.txt']['size']==101
-          assert next(a['digest'] for a in g['assets'] if a['name']==name)=='sha256:c5a824a319454a65f33edb07776a506808c965f05a50c4c4f687d785ae92c602'
+              assert assets[name]['size']==23483951 and assets['SHA256SUMS.txt']['size']==101
+          assert next(a['digest'] for a in g['assets'] if a['name']==name)=='sha256:85d4d33ac41954eebafab7be67d1ab536e966ce7851decae7bc22d40222257a4'
           assert gh('commits/'+sha)['sha']==sha
           notice=json.loads(env['SIGNED'])
           body=base64.b64decode(notice['payload'])
@@ -102,11 +102,11 @@ jobs:
                   url='https://cnb.cool/'+repo+'/-/releases/download/'+tag+'/'+name
                   try:
                       with req.urlopen(req.Request(url,method='HEAD'),timeout=15) as res:
-                          if int(res.headers.get('Content-Length','0'))==23488836 and res.status==200: break
+                          if int(res.headers.get('Content-Length','0'))==23483951 and res.status==200: break
                   except Exception: pass
                   with req.urlopen(req.Request(url,headers={'Range':'bytes=0-1'}),timeout=25) as response:
                       assert response.read(2)==b'MZ'
-                      assert response.headers.get('Content-Range','').endswith('/23488836') or response.headers.get('Content-Length')=='23488836'
+                      assert response.headers.get('Content-Range','').endswith('/23483951') or response.headers.get('Content-Length')=='23483951'
                   break
               except Exception:
                   if i==7: raise
