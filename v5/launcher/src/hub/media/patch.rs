@@ -229,6 +229,7 @@ fn write(f: &mut File, ids: &[usize], data: &[Vec<u8>]) -> R<()> {
     Ok(())
 }
 pub fn set(root: &Path, k: &str, enable: bool) -> R {
+    if enable{crate::maintenance::check(k,root)?;}
     if enable {
         if !test(){require_supported(root)?;}
         online::require_current()?

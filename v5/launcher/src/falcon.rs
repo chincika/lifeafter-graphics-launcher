@@ -24,12 +24,14 @@ use std::os::windows::ffi::OsStringExt;
 pub const CONFIG_FILE:&str="falcon-tool.json";
 const FILE:&str=CONFIG_FILE;
 #[derive(Clone,Copy,PartialEq,Debug)]
-pub enum TrayAction {Start,Stop,Diagnostic,Unsaved}
+pub enum TrayAction {Start,Stop,Diagnostic,Unsaved,Maintenance}
 impl App {
+ pub fn falcon_pause(&mut self){if self.falcon.wanted!=0{self.falcon_end_session();self.falcon_result("游隼维护中，工具已停用");}}
  pub fn falcon_tray(&self)->Option<TrayAction>{
    let f=&self.falcon;
    if !f.saved.pinned{return None}
    Some(match f.wanted{
+     _ if self.maintenance("falcon").is_some()=>TrayAction::Maintenance,
      2=>TrayAction::Diagnostic,
      1=>TrayAction::Stop,
      _ if f.draft!=f.saved=>TrayAction::Unsaved,
@@ -44,6 +46,7 @@ impl App {
  fn falcon_result(&mut self,s:impl Into<String>){self.falcon.message=s.into();self.status=self.falcon.message.clone();}
  fn falcon_end_session(&mut self){if let Some(fault)=self.falcon.engine.snapshot().fault{self.falcon.log.record_failure(fault);}self.falcon.engine.stop();self.falcon.wanted=0;self.falcon.ready=false;self.falcon.started=None;self.falcon.log.flush();self.falcon.log.set_diagnostic(false);}
  fn falcon_start(&mut self,diag:bool)->Result<(),String>{
+   crate::maintenance::check("falcon",Path::new(&self.core.root()))?;
    if self.qa||cfg!(test){return Err("只读审核：未启动输入或采集。".into())}
    if self.falcon.draft!=self.falcon.saved{return Err("设置尚未保存，请先选择“保存设置”。".into())}
    if diag && self.falcon.wanted==1{return Err("请先停用连狙，再开始仅视觉诊断。".into())}

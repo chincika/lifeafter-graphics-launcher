@@ -66,6 +66,7 @@ pub unsafe fn tray_menu(h:HWND,can_exit:bool,can_operate:bool,tool:Option<crate:
  if let Some(action)=tool{
    use crate::falcon::TrayAction::*;
    let (label,active)=match action{
+     Maintenance=>("游隼 · 维护中",false),
      Start=>("游隼 · 开启连点",can_start),
      Stop=>("游隼 · 关闭连点",true),
      Diagnostic=>("游隼 · 视觉诊断中",false),

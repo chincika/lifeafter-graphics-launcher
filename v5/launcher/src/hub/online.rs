@@ -132,6 +132,7 @@ pub fn load_previous() -> R<()> {
             biz::save("feed-0.json", &c)?;
         }
     }
+    if let Ok(f)=verify(&cache(0)["envelope"],0){crate::maintenance::accept(&f);}
     Ok(())
 }
 fn cache(i: usize) -> V {
@@ -461,6 +462,7 @@ pub(super) fn start() {
             emit("notices", &json!(true))
         }
     }
+
     thread::spawn(|| loop {
         let _ = scan(0);
         // Re-evaluate cached notices even if the signed sequence is unchanged.

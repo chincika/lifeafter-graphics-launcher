@@ -409,6 +409,7 @@ fn run_at(root: &Path, src: &Path, log: PathBuf, timeout: Duration) -> R<String>
     Ok(name)
 }
 pub fn run(root: &Path, src: &Path) -> R {
+    crate::maintenance::check("video",root)?;
     require_video(root)?;
     CANCEL.store(false, Ordering::SeqCst);
     let name = run_at(root, src, journal(root), Duration::from_secs(900))?;

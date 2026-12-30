@@ -46,7 +46,7 @@ where F:FnMut(&str)->R, T:Fn(&V,usize)->R, S:FnMut(&V)->R<()>{
     Err(r)
 }
 pub(super) fn scan(i:usize)->Result<Scan,Scan>{
-    scan_with(i,&cache(i),get,verify,|v|{biz::save(&format!("feed-{i}.json"),v)?;if i==0{emit("notices",&json!(true))}Ok(())})
+    scan_with(i,&cache(i),get,verify,|v|{biz::save(&format!("feed-{i}.json"),v)?;if i==0{if let Ok(f)=verify(&v["envelope"],0){crate::maintenance::accept(&f);}emit("notices",&json!(true))}Ok(())})
 }
 fn put(i:usize,row:V,persist:bool){
     let mut s=records().lock().unwrap();s[profile(i)]=row;

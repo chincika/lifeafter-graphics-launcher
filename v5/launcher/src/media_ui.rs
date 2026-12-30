@@ -33,7 +33,7 @@ impl App {
         available(s) || (s["media"]["videoAvailable"]==true && s["game"]["installation"]["platformId"]=="fever"
             && s["game"]["root"].as_str().is_some_and(|r|!r.is_empty() && s["media"]["game"]==r))
     }
-    pub fn media_available(&self)->bool {if self.media==2 {self.video_available()}else{available(&self.core.state)}}
+    pub fn media_available(&self)->bool {if self.maintenance(KINDS[self.media]).is_some(){return false} if self.media==2 {self.video_available()}else{available(&self.core.state)}}
     pub fn patch_controls(&self)->(bool,bool,&'static str){
         let k=if self.core.capture{"capture"}else{"avatar"};
         let m=&self.core.state["media"];
@@ -50,9 +50,12 @@ impl App {
         }
     }
     pub fn media_control_enabled(&self,id:usize)->bool {
+        if self.tab==4 && self.maintenance(KINDS[self.media]).is_some(){
+            if matches!(id,250..=254|235|236|238|239|243|245..=249){return false}
+        }
         match id {
-            172=>self.video_available(),
-            170|171|173=>available(&self.core.state),
+            172=>self.video_available() || self.maintenance("video").is_some(),
+            170|171|173=>available(&self.core.state)||self.maintenance(KINDS[id-170]).is_some(),
             253=>self.tab==4 && self.media==2 && !self.core.busy && self.video_available(),
             251 | 252 | 254 => self.tab==4 && self.media==2 && !self.core.busy && self.media_available() && self.core.upload["kind"]=="video",
             250 => self.tab==4 && !self.media_available(),

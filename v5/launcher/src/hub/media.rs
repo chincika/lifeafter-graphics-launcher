@@ -348,6 +348,7 @@ fn choose(root: &Path, k: &str, fresh: bool) -> R<(String, V, Vec<String>)> {
     } else {
         600
     } {
+        crate::maintenance::check(k,root)?;
         if CANCEL.load(Ordering::SeqCst) {
             return Err("已取消等待".into());
         }
@@ -698,6 +699,7 @@ fn require_video(root:&Path)->R<()> {
     Ok(())
 }
 fn require_video_write(root:&Path)->R<()> {
+    crate::maintenance::check("video",root)?;
     require_video(root)?;
     if biz::load("settings.json").unwrap_or_default()["active"]!=json!(root){
         return Err("当前游戏已变化，已停止录像替换".into())
@@ -778,6 +780,10 @@ pub(super) fn request(root: &Path, op: &str, v: &V) -> R {
         if !video_platform(root){return Err(support(root).1.into())}
         if matches!(op,"apply"|"videoTarget"){require_video(root)?;}
     } else if new_operation(op) {require_supported(root)?;}
+    if matches!(op,"apply"|"videoTarget"|"patchApply"){
+        let key=if op=="videoTarget"{"video"}else{kind(v)?};
+        crate::maintenance::check(if op=="patchApply"&&key!="avatar"{"capture"}else{key},root)?;
+    }
     if matches!(op,"apply"|"videoTarget"|"closeForWrite"){online::require_current()?;}
     if matches!(op, "apply"|"patchApply"|"videoTarget"){legacy::guard(root)?;}
     manual_patch_gate(op,online::require_current)?;
@@ -910,7 +916,7 @@ pub(super) fn request(root: &Path, op: &str, v: &V) -> R {
         if camera_marker(root).exists() {
             return Err("请先完成上一轮脚本还原。".into());
         }
-        await_exit(root)?;
+        await_exit(root,k)?;
         ensure_ready(root, true,k)?;
         emit("media", &json!("writing"));
         if k == "avatar"
@@ -990,6 +996,7 @@ fn check_game(root: &Path) -> R<()> {
     Ok(())
 }
 fn ensure_ready(root: &Path, idle: bool, k:&str) -> R<()> {
+    crate::maintenance::check(k,root)?;
     if k=="video" {
         if !test(){require_video_write(root)?;}
     } else {check_game(root)?;}
@@ -998,11 +1005,12 @@ fn ensure_ready(root: &Path, idle: bool, k:&str) -> R<()> {
     }
     Ok(())
 }
-fn await_exit(root: &Path) -> R<()> {
+fn await_exit(root: &Path,k:&str) -> R<()> {
     CANCEL.store(false, Ordering::SeqCst);
     FORCE.store(false, Ordering::SeqCst);
     let mut waiting = None;
     loop {
+        crate::maintenance::check(k,root)?;
         if CANCEL.load(Ordering::SeqCst) {
             return Err("已停止等待".into());
         }
@@ -1010,6 +1018,7 @@ fn await_exit(root: &Path) -> R<()> {
         if monitor::clients()?.is_empty() {
             // A launcher can exit and hand off to the game between polls.
             thread::sleep(Duration::from_millis(500));
+            crate::maintenance::check(k,root)?;
             check_game(root)?;
             if CANCEL.load(Ordering::SeqCst) {
                 return Err("已停止等待".into());
@@ -1023,6 +1032,7 @@ fn await_exit(root: &Path) -> R<()> {
             emit("media", &json!("waiting"))
         }
         if FORCE.swap(false, Ordering::SeqCst) {
+            crate::maintenance::check(k,root)?;
             if close_clients().is_err() && monitor::occupied() {
                 emit("media", &json!("closeFailed"))
             }

@@ -228,6 +228,7 @@ fn reconcile_restore(root:&Path,d:&Path,length:u64)->R<()> {
     Ok(())
 }
 fn change(root: &Path, high: bool) -> R {
+    if high{crate::maintenance::check("fps",root)?;}
     monitor::refresh();
     let v = status(root)?;
     if v["gameRunning"] == true

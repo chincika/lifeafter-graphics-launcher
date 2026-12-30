@@ -266,7 +266,7 @@ try {
   $fixture=[bool]$cfg.fixtureRoot
   if($fixture){
     $expected=Safe-Path ([string]$cfg.fixtureRoot)
-    if($expected -notlike 'E:\Work\一键启动\临时文件\2026-12-30\V5-release-2141\安装演练\*'){throw 'Fixture target outside dated test workspace'}
+    if($expected -notlike 'E:\Work\一键启动\临时文件\2026-12-30\V5远程管理-2250\安装演练\*'){throw 'Fixture target outside dated test workspace'}
     $fixtureReg=Safe-Path ([string]$cfg.fixtureRegistry)
     if($fixtureReg -ne (Join-Path ([IO.Path]::GetDirectoryName($expected)) 'fixture-registry.json')){throw 'Invalid fixture registration location'}
   }

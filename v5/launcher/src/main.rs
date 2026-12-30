@@ -11,6 +11,7 @@ use windows_sys::Win32::{
 type R<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 mod action;
 mod notice13;
+mod maintenance;
 pub(crate) fn logical_exe()->std::io::Result<PathBuf>{hub::online::installer::hot12::logical_exe()}
 mod frontend12;
 mod backend;
@@ -356,6 +357,10 @@ impl App {
         if self.core.modal() {
             return rich::hit(self, x, y);
         }
+        if self.tab==4 && self.maintenance(backend::KINDS[self.media]).is_some(){
+            if (1350..1520).contains(&x)&&(852..900).contains(&y)&&media_ui::recovery_available(&self.core.state){return 240}
+            if (1250..1540).contains(&x)&&(638..682).contains(&y)&&media_ui::stoppable(){return 237}
+        }
         if self.tab==16 && x>=260 && y>=65 {return self.tool_ui.borrow().hit(x,y);}
         if self.tab==7 && (703..912).contains(&x) && (597..643).contains(&y){return 268;}
         if self.tab == 6 && x > 286 && x < 1157 && y >= 154 && !(168..904).contains(&y) && y < 980 {
@@ -528,6 +533,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     if IsWindowVisible(h)==0 {hotfix_ui::balloon(h,"局域网服务启动失败，请检查端口 17667");} else {repaint(h);}
                 }
             }
+            if (*ptr).maintenance_tick() && IsWindowVisible(h)!=0 {repaint(h);}
             if (*ptr).falcon_tick() && (*ptr).tab==16 && IsWindowVisible(h)!=0 { repaint(h); }
             if (*ptr).tick() && IsWindowVisible(h) != 0 { repaint(h) }
             let a=&mut *ptr;

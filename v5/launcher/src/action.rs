@@ -432,6 +432,15 @@ impl App {
             return true;
         }
         if self.core.install_exit_pending {self.status="更新助手已就绪，正在等待安全退出。".into();return true;}
+        let protected=match id {
+            7|8|152|156..=159|215=>Some("graphics"),230=>Some("fps"),
+            308=>Some(if self.core.capture{"capture"}else{"avatar"}),
+            16110|16121 if self.tab==16=>Some("falcon"),
+            _=>None
+        };
+        if let Some(reason)=protected.and_then(|key|self.maintenance(key)){
+            self.open_notice(json!({"title":"功能维护中","body":reason}),true);return true;
+        }
         if (16100..=16179).contains(&id) {if self.tab==16 {self.falcon_action(id);} return true;}
         if id==46 {self.go(16);return true;}
         if self.qa && id==455 {

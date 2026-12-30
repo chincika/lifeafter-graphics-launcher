@@ -600,6 +600,7 @@ pub fn dispatch(req: &V) -> R<V> {
         return Ok(json!({"ok":true,"text":"已打开"}));
     }
     if matches!(op,"apply"|"scale") {
+        crate::maintenance::check("graphics",root)?;
         super::hub::online::require_current()?
     }
     let exe = if op == "apply" && req["launch"] == true {

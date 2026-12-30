@@ -1,4 +1,4 @@
-param(
+﻿param(
  [Parameter(Mandatory=$true)][ValidatePattern('^5\.\d+\.\d+$')][string]$Version,
  [Parameter(Mandatory=$true)][string]$Executable,
  [Parameter(Mandatory=$true)][string]$Assets,
@@ -10,13 +10,13 @@ param(
 )
 $ErrorActionPreference='Stop'
 if(!$FixtureRoot -and $InjectFailureAfter){throw 'Fault injection only in isolated fixture'}
-if($FixtureRoot -and $FixtureRoot -notlike 'E:\Work\一键启动\临时文件\2026-12-30\V5-release-2141\安装演练\*'){throw 'Unsafe fixture root'}
+if($FixtureRoot -and $FixtureRoot -notlike 'E:\Work\一键启动\临时文件\2026-12-30\V5远程管理-2250\安装演练\*'){throw 'Unsafe fixture root'}
 if(!(Test-Path -LiteralPath $Executable -PathType Leaf)){throw 'Missing executable'}
 if(!$FixtureRoot -and $ExpectedExecutableSHA256 -notmatch '^[a-fA-F0-9]{64}$'){throw 'A verified final executable SHA-256 is required for production-format setup'}
 if($ExpectedExecutableSHA256 -and (Get-FileHash -LiteralPath $Executable -Algorithm SHA256).Hash -ne $ExpectedExecutableSHA256){throw 'Input executable does not match expected final SHA-256'}
 if(!$FixtureRoot -and $env:LA5_RELEASE_VERSION -cne $Version){throw 'Build native app first with LA5_RELEASE_VERSION set to installer version, and LA5_BUILD_PORTABLE unset'}
 if(!$FixtureRoot -and $env:LA5_BUILD_PORTABLE){throw 'Portable build cannot be used in installed setup'}
-$work='E:\Work\一键启动\临时文件\2026-12-30\V5-release-2141\temp\setup-'+[Guid]::NewGuid().ToString('N')
+$work='E:\Work\一键启动\临时文件\2026-12-30\V5远程管理-2250\temp\setup-'+[Guid]::NewGuid().ToString('N')
 $payload=Join-Path $work 'payload'
 [IO.Directory]::CreateDirectory($payload)|Out-Null
 [IO.Directory]::CreateDirectory($OutputDirectory)|Out-Null

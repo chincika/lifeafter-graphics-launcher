@@ -275,7 +275,7 @@ impl App {
             }
             _ => {}
         }
-        self.status = if self.tab == 4 && !self.media_available() {
+        self.status = if self.tab==4 && self.maintenance(backend::KINDS[self.media]).is_some() {"正在维护 · 可恢复原版"} else if self.tab == 4 && !self.media_available() {
             media_ui::reason(&self.core.state)
         } else if self.tab==4 && self.media==2 {"请确认预览后再开始等待新录像。"} else if self.tab == 4 && !self.qa {
             "已识别适配的发烧平台媒体模块。游戏内显示效果请以提交前的预览为准。"
@@ -675,7 +675,7 @@ impl App {
                 {
                     let x = 286 + 114 * i as i32;
                     u.c.text(s, x, 175, 18, if self.media_control_enabled(170+i) {u.ink} else {u.sub}, self.media_available() && self.media == i);
-                    if self.media_available() && self.media == i {
+                    if (self.media_available() || self.maintenance(backend::KINDS[self.media]).is_some()) && self.media == i {
                         u.c.rect((x, 196, s.chars().count() as i32 * 18, 4), 2, 0xff0078d4, 0)
                     }
                 }
@@ -690,6 +690,41 @@ impl App {
                     },
                     false,
                 );
+                if let Some(reason)=self.maintenance(backend::KINDS[self.media]){
+                    let amber=if self.dark{0xfffcbd71}else{0xff9a4d08};
+                    let tint=if self.dark{0x7a62401c}else{0xfaffefd9};
+                    let all=backend::KINDS.iter().all(|k|self.maintenance(k).is_some());
+                    u.c.rect((310,270,874,438),16,if self.dark{0x88212e40}else{0xb9f7faff},u.line);
+                    u.c.rect((707,320,80,80),24,tint,0);
+                    u.c.icon(0xe90f,747,360,35,amber);
+                    let title=if all{"个性化功能维护中".to_owned()}else{format!("{}维护中",media_ui::NAMES[self.media])};
+                    u.c.center(&title,(332,419,830,45),28,u.ink,true);
+                    let letters:Vec<char>=reason.chars().collect();
+                    for (i,line) in letters.chunks(32).enumerate(){
+                        u.c.center(&line.iter().collect::<String>(),(332,484+32*i as i32,830,32),19,u.sub,false);
+                    }
+                    u.hr(526,607,442);
+                    u.c.center("维护结束后将自动恢复，无需重新安装。",(332,628,830,32),17,u.blue,false);
+                    u.h(1250,253,"功能状态");
+                    for (i,label) in media_ui::NAMES.iter().enumerate(){
+                        let y=320+i as i32*70;
+                        let off=self.maintenance(backend::KINDS[i]).is_some();
+                        u.c.text(label,1250,y,18,u.ink,false);
+                        u.c.rect((1440,y-17,96,34),17,if off{tint}else{if self.dark{0x77335848}else{0xffdcf4eb}},0);
+                        u.c.center(if off{"维护中"}else{"未限制"},(1440,y-17,96,34),16,if off{amber}else if self.dark{0xff7ae3b1}else{0xff177453},true);
+                        if i<3{u.hr(1250,y+35,287);}
+                    }
+                    if media_ui::stoppable(){u.btn(1250,638,289,"停止等待",false);}
+                    u.c.rect((286,782,1276,42),10,if self.dark{0xdc163a55}else{0xe2e4f3ff},0);
+                    u.c.icon(0xe946,311,803,18,u.blue);
+                    u.t(335,804,"维护期间暂停新的替换操作，已有备份和恢复功能不受影响。");
+                    u.c.icon(0xe72c,330,878,24,u.blue);
+                    u.b(376,864,"媒体备份");
+                    if media_ui::recovery_available(state){
+                        u.t(376,895,"可查看备份记录并恢复原版。");u.btn(1350,852,170,"查看恢复记录",false);
+                    }else{u.t(376,895,"当前包体没有待恢复的媒体记录。");}
+                    return;
+                }
                 if self.media==2 && self.media_available(){video15::paint(&mut u,self);return;}
                 if !self.media_available() {
                     let platform=game["installation"]["platformLabel"].as_str().unwrap_or("尚未选择");
