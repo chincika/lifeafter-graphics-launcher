@@ -1,0 +1,42 @@
+name: V5 release readiness
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '7 14 30 12 *'
+permissions: {}
+concurrency: v5-release-probe
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    environment: v5-release
+    timeout-minutes: 8
+    steps:
+      - name: Check draft and upload checksum once
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_RELEASE_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import os,json,urllib.request as req,datetime as dt
+          if dt.datetime.now(dt.timezone.utc) >= dt.datetime(2026,12,30,16,tzinfo=dt.timezone.utc): raise SystemExit(0)
+          base='https://api.cnb.cool/chincika/lifeafter-graphics-launcher/-/releases/2138273486413615104'
+          def api(path,body=None):
+              assert path.startswith(base)
+              q=req.Request(path,headers={'Authorization':'Bearer '+os.environ['CNB_TOKEN'].strip(),'Accept':'application/json','Content-Type':'application/json'},data=json.dumps(body).encode() if body!=None else None)
+              with req.urlopen(q,timeout=40) as res: return json.loads(res.read() or b'{}')
+          draft=api(base)
+          assert draft['draft'] and draft['tag_name']=='v5.0.0'
+          assert any(a['name']=='LifeAfterLauncher-Setup-5.0.0.exe' and a['size']==23488836 for a in draft['assets'])
+          print('CNB draft and installer confirmed')
+          name='SHA256SUMS.txt'
+          data=b'C5A824A319454A65F33EDB07776A506808C965F05A50C4C4F687D785AE92C602  LifeAfterLauncher-Setup-5.0.0.exe\r\n'
+          if not any(a['name']==name for a in draft['assets']):
+              u=api(base+'/asset-upload-url',{'asset_name':name,'size':len(data),'overwrite':False})
+              assert u['upload_url'].startswith('https://asset.cnb.cool/') and u['verify_url'].startswith(base+'/')
+              with req.urlopen(req.Request(u['upload_url'],method='PUT',data=data,headers={'Content-Type':'application/octet-stream'}),timeout=60) as res: assert res.status==200
+              api(u['verify_url'],{})
+              print('PUT and verification completed by GitHub Actions')
+          d=api(base)
+          assert d['draft'] and any(a['name']==name and a['size']==len(data) for a in d['assets'])
+          print('Checksum present; still a draft')
+          PY
