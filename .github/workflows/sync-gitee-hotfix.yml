@@ -17,10 +17,31 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: 1632b38f3c6f1b99fbad3baec4b27b3ce070c66f
           persist-credentials: false
       - name: Mirror signed feeds and assets
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
-        run: node release-operations/sync-gitee-hotfix.cjs
+        run: |
+          node <<'NODE'
+          const {GiteeReleaseSync}=require('./release-operations/sync-gitee.cjs');
+          const fs=require('fs'),crypto=require('crypto'),assert=require('assert/strict');
+          const pub=crypto.createPublicKey({key:Buffer.from('MCowBQYDK2VwAyEAyLA7Dl2HW1h/otkg1SvmuZuyCXBeG8K/WKKtn1KlvI8=','base64'),format:'der',type:'spki'});
+          (async()=>{
+            const t=new GiteeReleaseSync({githubToken:process.env.GITHUB_TOKEN,giteeToken:process.env.GITEE_TOKEN,tempDir:process.env.RUNNER_TEMP});
+            const target=(await t.listReleases()).find(i=>i.tag_name==='launcher-components');
+            assert(target?.prerelease && Number(target.id)>0);
+            for(const [channel,kind] of [['components','lifeafter-component-feed'],['updater','lifeafter-updater-feed']]) {
+              const name=channel+'-v5.json',file=process.env.RUNNER_TEMP+'/'+name;
+              const res=await fetch('https://github.com/chincika/lifeafter-graphics-launcher/releases/download/launcher-components/'+name);
+              assert(res.ok);
+              const raw=await res.text(),env=JSON.parse(raw),data=Buffer.from(env.payload,'base64');
+              assert(crypto.verify(null,data,pub,Buffer.from(env.signature,'base64')));
+              assert.deepEqual(JSON.parse(data),{schema:1,kind,sequence:1,components:[]});
+              fs.writeFileSync(file,raw);
+              await t.uploadFile(target,file,name);
+              assert((await t.attachments(target.id)).has(name));
+            }
+          })().catch(e=>{console.error(e.message);process.exitCode=1});
+          NODE
