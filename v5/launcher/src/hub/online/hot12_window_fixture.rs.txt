@@ -1,0 +1,22 @@
+#![windows_subsystem="windows"]
+// Inert regression fixture: hidden native STATIC window; no device, registry,
+// accounts, network, or non-fixture files accessed.
+use std::{ffi::c_void,ptr::{null,null_mut},thread,time::Duration};
+#[link(name="user32")]extern "system"{fn CreateWindowExW(ex:u32,cls:*const u16,title:*const u16,style:u32,x:i32,y:i32,w:i32,h:i32,parent:*mut c_void,menu:*mut c_void,inst:*mut c_void,lp:*mut c_void)->*mut c_void;fn UpdateWindow(h:*mut c_void)->i32;fn DestroyWindow(h:*mut c_void)->i32;}
+#[link(name="kernel32")]extern "system"{fn GetCurrentProcess()->*mut c_void;fn GetProcessMitigationPolicy(p:*mut c_void,policy:u32,out:*mut u32,n:usize)->i32;fn OpenEventW(access:u32,inherit:i32,name:*const u16)->*mut c_void;fn SetEvent(h:*mut c_void)->i32;fn CloseHandle(h:*mut c_void)->i32;}
+fn w(s:&str)->Vec<u16>{s.encode_utf16().chain([0]).collect()}
+fn main(){let a:Vec<String>=std::env::args().collect();
+if a.len()<3{std::process::exit(71)}
+if cfg!(bad){std::process::exit(23)}
+if cfg!(no_ready){std::process::exit(0)}
+if cfg!(hang){thread::sleep(Duration::from_secs(45));return}
+unsafe{
+let mut flags=0u32;
+if GetProcessMitigationPolicy(GetCurrentProcess(),10,&mut flags,4)==0||flags&7!=7{std::process::exit(72)}
+let h=CreateWindowExW(0,w("STATIC").as_ptr(),w("LA regression fixture").as_ptr(),0,0,0,10,10,null_mut(),null_mut(),null_mut(),null_mut());
+if h.is_null(){std::process::exit(73)}UpdateWindow(h);
+let kind=if a[1]=="--v5-installed-update-worker"{"ready"}else{"native12"};
+let event=OpenEventW(2,0,w(&format!(r"Local\LifeAfterLauncher.V5.Installed.{}.{kind}",a[2])).as_ptr());
+if event.is_null()||SetEvent(event)==0{std::process::exit(74)}
+CloseHandle(event);thread::sleep(Duration::from_millis(if cfg!(quick){15}else{1350}));DestroyWindow(h);
+}}

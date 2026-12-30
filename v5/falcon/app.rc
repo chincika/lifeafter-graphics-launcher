@@ -1,0 +1,23 @@
+#pragma code_page(65001)
+1 24 "app.manifest"
+1 VERSIONINFO
+FILEVERSION 1,8,9,0
+PRODUCTVERSION 1,8,9,0
+FILEOS 0x40004L
+FILETYPE 1
+BEGIN
+ BLOCK "StringFileInfo"
+ BEGIN
+  BLOCK "080404B0"
+  BEGIN
+   VALUE "FileDescription", "明日之后左键连点工具"
+   VALUE "ProductName", "明日之后左键连点"
+   VALUE "FileVersion", "1.8.9"
+   VALUE "ProductVersion", "1.8.9"
+  END
+ END
+ BLOCK "VarFileInfo"
+ BEGIN
+  VALUE "Translation", 0x0804, 1200
+ END
+END
