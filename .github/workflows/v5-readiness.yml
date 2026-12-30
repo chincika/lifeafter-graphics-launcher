@@ -1,8 +1,6 @@
 name: V5 release readiness
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '7 14 30 12 *'
 permissions: {}
 concurrency: v5-release-probe
 jobs:

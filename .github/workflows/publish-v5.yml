@@ -1,0 +1,164 @@
+name: Publish launcher 5.0.0
+on:
+  workflow_dispatch:
+    inputs:
+      release_id:
+        type: string
+        required: true
+      source_sha:
+        type: string
+        required: true
+      mode:
+        type: choice
+        required: true
+        options: [check, publish]
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: launcher-500-publication
+  cancel-in-progress: false
+jobs:
+  launch:
+    if: github.ref == 'refs/heads/master' && github.repository == 'chincika/lifeafter-graphics-launcher'
+    runs-on: ubuntu-latest
+    environment: v5-release
+    timeout-minutes: 190
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RID: ${{ inputs.release_id }}
+      SOURCE: ${{ inputs.source_sha }}
+      MODE: ${{ inputs.mode }}
+    steps:
+      - name: Check staged files and signed notice
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_RELEASE_TOKEN }}
+          SIGNED: ${{ secrets.V5_SIGNED_NOTICE }}
+        run: |
+          set -euo pipefail
+          cat > /tmp/stage.py <<'PY'
+          import os,sys,json,base64,datetime as dt,urllib.request as req,time,subprocess,re
+          env=os.environ
+          repo=env['GITHUB_REPOSITORY']
+          rid=env['RID']
+          sha=env['SOURCE']
+          assert rid=='504015917' and re.fullmatch('[0-9]+',rid) and re.fullmatch('[a-f0-9]{40}',sha)
+          def gh(endpoint,*args):
+              for attempt in range(4):
+                  try: return json.loads(subprocess.check_output(['gh','api','repos/'+repo+'/'+endpoint,*args]) or b'null')
+                  except Exception:
+                      if attempt==3: raise
+                      time.sleep(3*(attempt+1))
+          base='https://api.cnb.cool/'+repo+'/-/releases/2138273486413615104'
+          def cnb(public=False):
+              data=b'{"draft":false,"prerelease":false,"make_latest":"true"}' if public else None
+              q=req.Request(base,headers={'Authorization':'Bearer '+env['CNB_TOKEN'].strip(),'Content-Type':'application/json','Accept':'application/json'},method='PATCH' if public else 'GET',data=data)
+              for attempt in range(3):
+                  try:
+                      with req.urlopen(q,timeout=35) as res: return json.loads(res.read() or b'{}')
+                  except Exception:
+                      if attempt==2: raise
+                      time.sleep(4)
+          tag='v5.0.0'
+          name='LifeAfterLauncher-Setup-5.0.0.exe'
+          deadline=dt.datetime.fromisoformat('2026-12-31T00:00:00+08:00').timestamp()
+          assert time.time()<deadline+3600
+          g=gh('releases/'+rid)
+          d=cnb()
+          assert g['tag_name']==d['tag_name']==tag and not g['prerelease'] and not d['prerelease']
+          assert g['body'].replace('\r','').strip()==d['body'].replace('\r','').strip() and g['name']==d['name']
+          assert g['target_commitish']==sha
+          for release in (g,d):
+              assets={a['name']:a for a in release['assets']}
+              assert assets[name]['size']==23488836 and assets['SHA256SUMS.txt']['size']==101
+          assert next(a['digest'] for a in g['assets'] if a['name']==name)=='sha256:c5a824a319454a65f33edb07776a506808c965f05a50c4c4f687d785ae92c602'
+          assert gh('commits/'+sha)['sha']==sha
+          notice=json.loads(env['SIGNED'])
+          body=base64.b64decode(notice['payload'])
+          assert json.loads(body)['sequence']==23
+          from pathlib import Path
+          Path('/tmp/notice.bin').write_bytes(body)
+          Path('/tmp/signature').write_bytes(base64.b64decode(notice['signature']))
+          Path('/tmp/public.der').write_bytes(base64.b64decode('MCowBQYDK2VwAyEABxX0AGMCaJ/04WAA5l5m+yRYkf6fbfWLbGWrJb+sY2U='))
+          subprocess.run(['openssl','pkeyutl','-verify','-pubin','-inkey','/tmp/public.der','-keyform','DER','-rawin','-in','/tmp/notice.bin','-sigfile','/tmp/signature'],check=True)
+          current=gh('releases/tags/launcher-notices')
+          assert any(a['name']=='notices.json' and a['id']==946353524 for a in current['assets'])
+          print('GitHub, CNB and signed announcement preflight passed')
+          if sys.argv[1]=='check': sys.exit(0)
+          assert env['MODE']=='publish' and deadline<=time.time()<deadline+3600
+          for i in range(4):
+              try:
+                  if cnb()['draft']: cnb(True)
+                  result=cnb()
+                  assert not result['draft'] and result['is_latest']
+                  url='https://cnb.cool/'+repo+'/-/releases/download/'+tag+'/'+name
+                  with req.urlopen(req.Request(url,headers={'Range':'bytes=0-1'}),timeout=25) as response:
+                      assert response.read(2)==b'MZ'
+                      assert response.headers.get('Content-Range','').endswith('/23488836') or response.headers.get('Content-Length')=='23488836'
+                  break
+              except Exception:
+                  if i==3: raise
+                  time.sleep(10)
+          print('CNB latest and download confirmed')
+          if g['draft']: gh('releases/'+rid,'-X','PATCH','-F','draft=false','-F','prerelease=false','-f','make_latest=true')
+          for i in range(8):
+              if gh('releases/latest')['id']==int(rid): break
+              time.sleep(4)
+          else: raise RuntimeError('GitHub Latest did not update')
+          print('GitHub Latest confirmed')
+          PY
+          python3 /tmp/stage.py check
+      - name: Wait until midnight in Beijing
+        if: inputs.mode == 'publish'
+        run: |
+          python3 - <<'PY'
+          import time,datetime
+          target=datetime.datetime.fromisoformat('2026-12-31T00:00:00+08:00').timestamp()
+          while time.time()<target:
+              print('Seconds until 2026-12-31 00:00 Asia/Shanghai:',round(target-time.time()),flush=True)
+              time.sleep(min(240,max(0,target-time.time())))
+          PY
+      - name: Release CNB then GitHub
+        if: inputs.mode == 'publish'
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_RELEASE_TOKEN }}
+          SIGNED: ${{ secrets.V5_SIGNED_NOTICE }}
+        run: python3 /tmp/stage.py publish
+      - name: Dispatch existing Gitee sync
+        if: inputs.mode == 'publish'
+        id: mirror
+        continue-on-error: true
+        run: |
+          for i in 1 2 3; do
+            gh workflow run sync-gitee-release.yml -R "$GITHUB_REPOSITORY" --ref master -f tag=v5.0.0 && exit 0
+            sleep 10
+          done
+          exit 1
+      - name: Publish signed announcement without losing earlier releases
+        if: inputs.mode == 'publish'
+        env:
+          SIGNED: ${{ secrets.V5_SIGNED_NOTICE }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/releases"
+          printf '%s' "$SIGNED" > /tmp/notice-23.json
+          old=$(gh api "$api/tags/launcher-notices" --jq '.assets[]|select(.name=="notices.json")|.id')
+          test "$old" = 946353524
+          new=$(curl -fsS --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H 'Content-Type: application/json' --data-binary @/tmp/notice-23.json "https://uploads.github.com/$api/429201524/assets?name=notice-23-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json" | jq -er .id)
+          curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/octet-stream' "https://api.github.com/$api/assets/$new" > /tmp/readback
+          cmp /tmp/notice-23.json /tmp/readback
+          test "$(gh api "$api/tags/launcher-notices" --jq '.assets[]|select(.name=="notices.json")|.id')" = "$old"
+          gh api -X PATCH "$api/assets/$old" -f name=notices-22-backup.json --silent
+          if ! gh api -X PATCH "$api/assets/$new" -f name=notices.json --silent; then
+            gh api -X PATCH "$api/assets/$old" -f name=notices.json --silent
+            exit 1
+          fi
+          test "$(gh api "$api/tags/launcher-notices" --jq '.assets[]|select(.name=="notices.json")|.id')" = "$new"
+      - name: Advance source and download links
+        if: always() && inputs.mode == 'publish' && steps.mirror.outcome != 'skipped' && !cancelled()
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .id)" = "$RID"
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/master" -f sha="$SOURCE" -F force=false --silent
+          test '${{ steps.mirror.outcome }}' = success
+
