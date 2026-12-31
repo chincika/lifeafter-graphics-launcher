@@ -17,10 +17,98 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: 1632b38f3c6f1b99fbad3baec4b27b3ce070c66f
           persist-credentials: false
       - name: Mirror signed feeds and assets
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
-        run: node release-operations/sync-gitee-hotfix.cjs
+        run: |
+          node <<'NODE'
+
+          const {GiteeReleaseSync}=require('./release-operations/sync-gitee.cjs');
+          const fs=require('fs'),crypto=require('crypto'),assert=require('assert/strict'),path=require('path');
+          async function transfer(url,options){
+            if(!(options.body instanceof FormData))return fetch(url,options);
+            // Preserve the existing operation timeout for large multipart uploads.
+            const request=new Request(url,options);
+            const body=Buffer.from(await request.arrayBuffer());
+            const headers=Object.fromEntries(request.headers);
+            headers['content-length']=String(body.length);
+            return new Promise((resolve,reject)=>{
+              const req=require('node:https').request(url,{method:'POST',headers,signal:options.signal},res=>{
+                res.resume();
+                resolve({ok:res.statusCode>=200&&res.statusCode<300,status:res.statusCode});
+              });
+              req.on('error',reject);
+              req.end(body);
+            });
+          }
+                    const t=new GiteeReleaseSync({githubToken:process.env.GITHUB_TOKEN,giteeToken:process.env.GITEE_TOKEN,tempDir:process.env.RUNNER_TEMP,requestTimeoutMs:660000,maxAttempts:2,fetchImpl:transfer});
+          const componentKey=crypto.createPublicKey({key:Buffer.from('MCowBQYDK2VwAyEAyLA7Dl2HW1h/otkg1SvmuZuyCXBeG8K/WKKtn1KlvI8=','base64'),format:'der',type:'spki'});
+          const GH='https://github.com/chincika/lifeafter-graphics-launcher/releases/download/',GE='https://gitee.com/byssfz04/lifeafter-graphics-launcher/releases/download/';
+          const digest=b=>crypto.createHash('sha256').update(b).digest('hex');
+          const expected='3654b698959b5e9ee4dfd73d8172de4561c30e2acc798ebe25247f35dec10265';
+          const newHeadSha='6f60dc77a41e44bea4d9aa31fba2bdd915a8733877e8009b87aa5d5e25a836b5';
+          const oldHeadSha='7f71ae22030b1cf286d768e923120e7b4d272ce61684d8c6e84bf1fb747d1a76';
+          const exe='v5-native-runtime-'+expected+'-launcher-runtime.exe';
+          const archive='components-v5-feed-7-3654b698959b5e9e.json',priorArchive='components-v5-feed-3-4aae02e5ea3f0f49.json',head='components-v5.json';
+          async function read(base,tag,name){
+            const url=base+tag+'/'+name;
+            for(let i=0;i<4;i++){
+              const r=await fetch(url+'?v5sync='+Date.now(),{signal:AbortSignal.timeout(35000)});
+              if(r.ok)return Buffer.from(await r.arrayBuffer());
+              if(i===3)throw Error('Public read failed '+name+' '+r.status);
+              await new Promise(ok=>setTimeout(ok,1000*(i+1)));
+            }
+          }
+          function signed(raw,key){const e=JSON.parse(raw),b=Buffer.from(e.payload,'base64');assert(crypto.verify(null,b,key,Buffer.from(e.signature,'base64')),'signature');return JSON.parse(b);}
+          async function verifyPublic(tag,name,raw){const b=await read(GE,tag,name);assert.equal(b.length,raw.length);assert.equal(digest(b),digest(raw),name+' public SHA mismatch');return b;}
+          async function uploadExact(target,n,b){
+            const tagged=(await t.attachments(target.id)).get(n);
+            if(tagged){assert.equal(Number(tagged.size),b.length);await verifyPublic(target.tag_name,n,b);return;}
+            const f=path.join(process.env.RUNNER_TEMP,n);fs.writeFileSync(f,b);
+            await t.uploadFile(target,f,n);
+            assert.equal(Number((await t.attachments(target.id)).get(n)?.size),b.length);
+            await verifyPublic(target.tag_name,n,b);
+          }
+          async function runtime(){
+            console.log('Read target release metadata');
+            const tag='launcher-components';const target=(await t.listReleases()).find(x=>x.tag_name===tag);assert(target?.prerelease);
+            console.log('Read GitHub signed archive');
+            const raw=await read(GH,tag,archive),feed=signed(raw,componentKey);assert.equal(digest(raw),newHeadSha);
+            assert.equal(feed.kind,'lifeafter-component-feed');assert.equal(feed.sequence,7);assert.equal(feed.components.length,1);
+            const c=feed.components[0];assert.equal(c.id,'native-runtime');assert.equal(c.revision,6);assert.equal(c.baseVersion,'5.0.0');assert.equal(c.files.length,1);
+            const file=c.files[0];assert.equal(file.sha256,expected);assert.equal(file.size,12607488);assert.equal(file.url,GH+tag+'/'+exe);
+            console.log('Download and verify GitHub immutable runtime');
+            const b=await read(GH,tag,exe);assert.equal(b.length,file.size);assert.equal(digest(b),expected);
+            console.log('Check Gitee original head and history');
+            const old=await read(GE,tag,head);assert.equal(digest(old),oldHeadSha);assert.equal(signed(old,componentKey).sequence,3);
+            assert.equal(digest(await read(GE,tag,priorArchive)),oldHeadSha);
+            const info=(await t.attachments(target.id)).get(head);assert(Number(info?.id)>0);assert.equal(Number(info.size),old.length);
+            {
+              console.log('Ready to upload Gitee runtime (900s request limit)');
+              await uploadExact(target,exe,b);console.log('Runtime public readback complete');await uploadExact(target,archive,raw);
+              assert.equal(digest(await read(GE,tag,head)),oldHeadSha);
+              console.log('Assets verified before activating #7');
+
+            }
+            
+            await verifyPublic(tag,exe,b);await verifyPublic(tag,archive,raw);
+            const current=(await t.attachments(target.id)).get(head);assert.equal(current?.id,info.id);
+            assert.equal(digest(await read(GE,tag,head)),oldHeadSha);
+            // Only replace the mutable head. The old signed archive has already been verified.
+            await t.giteeJson('/releases/'+target.id+'/attach_files/'+info.id,'DELETE',{});
+            try { await uploadExact(target,head,raw); }
+            catch (e) {
+              const after=(await t.attachments(target.id)).get(head);
+              if(!after)await uploadExact(target,head,old);
+              throw e;
+            }
+            const latest=signed(await verifyPublic(tag,head,raw),componentKey);assert.equal(latest.sequence,7);
+            console.log('HEAD verified seq7/rev6');
+          }
+          runtime().catch(e=>{console.error('Stage failed: '+String(e.name)+' '+(e.status||'')+' '+(/^[A-Z0-9_]+$/.test(e.cause?.code||'')?e.cause.code:''));process.exitCode=1});
+          NODE
+
+
