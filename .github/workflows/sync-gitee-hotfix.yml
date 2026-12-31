@@ -17,10 +17,44 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: 1632b38f3c6f1b99fbad3baec4b27b3ce070c66f
           persist-credentials: false
       - name: Mirror signed feeds and assets
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
-        run: node release-operations/sync-gitee-hotfix.cjs
+        run: |
+          node <<'NODE'
+          const {GiteeReleaseSync}=require('./release-operations/sync-gitee.cjs');
+          const fs=require('fs'),crypto=require('crypto'),assert=require('assert/strict');
+          const pub=crypto.createPublicKey({key:Buffer.from('MCowBQYDK2VwAyEAyLA7Dl2HW1h/otkg1SvmuZuyCXBeG8K/WKKtn1KlvI8=','base64'),format:'der',type:'spki'});
+          (async()=>{
+            const t=new GiteeReleaseSync({githubToken:process.env.GITHUB_TOKEN,giteeToken:process.env.GITEE_TOKEN,tempDir:process.env.RUNNER_TEMP});
+            const target=(await t.listReleases()).find(i=>i.tag_name==='launcher-components');
+            assert(target?.prerelease && Number(target.id)>0);
+            const head='components-v5.json',archive='components-v5-feed-3-4aae02e5ea3f0f49.json';
+            async function read(name){
+              const res=await fetch('https://github.com/chincika/lifeafter-graphics-launcher/releases/download/launcher-components/'+name);
+              assert(res.ok);return Buffer.from(await res.arrayBuffer())
+            }
+            function signed(b){
+              const env=JSON.parse(b),data=Buffer.from(env.payload,'base64');
+              assert(crypto.verify(null,data,pub,Buffer.from(env.signature,'base64')));
+              return JSON.parse(data)
+            }
+            const files=new Map(),raw=await read(archive),feed=signed(raw),tools=await read('tools-v5.json');
+            assert.deepEqual(signed(tools),{schema:1,kind:'lifeafter-tool-catalog-v1',baseVersion:'5.0.0',sequence:1,tools:[]});
+            assert(feed.sequence===3&&feed.kind==='lifeafter-component-feed'&&feed.components.length===1);
+            const f=feed.components[0].files[0],name=f.url.split('/').pop();
+            assert(f.sha256==='4aae02e5ea3f0f499cfc770963c9c26a41c5ebae834c45ed3a44c97cf170c269'&&name==='v5-native-runtime-'+f.sha256+'-launcher-runtime.exe');
+            const bytes=await read(name);assert(bytes.length===f.size&&crypto.createHash('sha256').update(bytes).digest('hex')===f.sha256);
+            const initial=await t.attachments(target.id),prior=initial.get(head);
+            if(prior)assert(Number(prior.size)===217&&Number(prior.id)>0);
+            async function put(n,b){const file=process.env.RUNNER_TEMP+'/'+n;fs.writeFileSync(file,b);await t.uploadFile(target,file,n);assert(Number((await t.attachments(target.id)).get(n)?.size)===b.length)}
+            await put(name,bytes);await put('tools-v5.json',tools);await put(archive,raw);
+            const before=(await t.attachments(target.id)).get(head);
+            assert(before?.id===prior?.id);
+            if(prior)await t.giteeJson('/releases/'+target.id+'/attach_files/'+prior.id,'DELETE',{});
+            await put(head,raw);
+          })().catch(e=>{console.error(e.message);process.exitCode=1});
+          NODE
