@@ -1,0 +1,17 @@
+'use strict';
+const crypto=require('node:crypto');
+const PUBLIC='-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEABxX0AGMCaJ/04WAA5l5m+yRYkf6fbfWLbGWrJb+sY2U=\n-----END PUBLIC KEY-----\n';
+const GH='chincika/lifeafter-graphics-launcher',GE='byssfz04/lifeafter-graphics-launcher',TAG='launcher-notices',FAST='maintenance-v5.json',SLOW='notices.json';
+const URLS={github:'https://github.com/'+GH+'/releases/download/'+TAG+'/',cnb:'https://cnb.cool/'+GH+'/-/releases/download/'+TAG+'/',gitee:'https://gitee.com/'+GE+'/releases/download/'+TAG+'/'};
+const KEY=['avatar','photo','video','camp','graphics','fps','falcon'];
+const digest=b=>crypto.createHash('sha256').update(b).digest('hex');
+const eqkeys=(v,ks)=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join('|')===ks.sort().join('|');
+function policy(v){if(v===null)return null;
+ if(!eqkeys(v,['schema','disabled','reason','gameVersion'])||v.schema!==1||!Array.isArray(v.disabled)||new Set(v.disabled).size!==v.disabled.length||v.disabled.some(k=>!KEY.includes(k))||typeof v.reason!=='string'||[...v.reason].length>72||/[\p{Cc}]/u.test(v.reason)||typeof v.gameVersion!=='string'||v.gameVersion.length>48||(v.gameVersion&&!/^\d+(\.\d+)*$/.test(v.gameVersion)))throw Error('维护规则字段无效');
+ return {schema:1,disabled:KEY.filter(k=>v.disabled.includes(k)),reason:v.reason,gameVersion:v.gameVersion};
+}
+function make(sequence, p){if(!Number.isSafeInteger(sequence)||sequence<1)throw Error('维护序号无效');return {schema:1,kind:'lifeafter-maintenance-v5',product:'lifeafter-graphics-launcher',sequence,featurePolicy:policy(p)}}
+function inspect(bytes,name,key=PUBLIC){if(![FAST,SLOW].includes(name)||!Buffer.isBuffer(bytes)||!bytes.length||bytes.length>262144)throw Error('签名文件超限或名称不符');const e=JSON.parse(bytes);if(!eqkeys(e,['payload','signature'])||typeof e.payload!=='string'||typeof e.signature!=='string')throw Error('封装无效');const p=Buffer.from(e.payload,'base64'),s=Buffer.from(e.signature,'base64');if(p.toString('base64')!==e.payload||s.length!==64||s.toString('base64')!==e.signature||!crypto.verify(null,p,key,s))throw Error('验签失败');const f=JSON.parse(p);if(!Number.isSafeInteger(f.sequence)||f.sequence<1||f.schema!==1)throw Error('序号无效');if(name===FAST){if(!eqkeys(f,['schema','kind','product','sequence','featurePolicy'])||f.kind!=='lifeafter-maintenance-v5'||f.product!=='lifeafter-graphics-launcher')throw Error('专用域不匹配');policy(f.featurePolicy)}else if(!Array.isArray(f.messages)||f.kind==='lifeafter-maintenance-v5')throw Error('普通公告域不匹配');return {bytes,seq:f.sequence,sha:digest(bytes),feed:f}}
+function compare(source,remote){if(!remote)return 'missing';if(source.seq<remote.seq)throw Error('镜像版本更高，拒绝覆盖');if(source.seq===remote.seq){if(remote.sha!==source.sha)throw Error('同序号内容冲突，拒绝覆盖');return 'match'}return 'behind'}
+async function readPublic(site,name,fetcher=fetch,key=PUBLIC){const base=URLS[site];if(!base||![FAST,SLOW].includes(name))throw Error('未知通道');const r=await fetcher(base+name+'?check='+Date.now(),{cache:'no-store',signal:AbortSignal.timeout(6000)});if(r.status===404)return null;if(!r.ok)throw Error('HTTP '+r.status);const chunks=[];let n=0;for await(const c of r.body){n+=c.length;if(n>262144)throw Error('文件超限');chunks.push(Buffer.from(c))}return inspect(Buffer.concat(chunks),name,key)}
+module.exports={TAG,GH,GE,FAST,SLOW,PUBLIC,URLS,KEY,digest,policy,make,inspect,compare,readPublic};

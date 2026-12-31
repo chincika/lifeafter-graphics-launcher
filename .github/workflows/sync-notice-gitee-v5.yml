@@ -1,0 +1,35 @@
+name: Sync signed maintenance and notices to Gitee
+on:
+  workflow_dispatch:
+    inputs:
+      file:
+        required: true
+        type: choice
+        options: [maintenance-v5.json, notices.json]
+      sequence:
+        required: true
+        type: string
+      sha256:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  mirror:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    concurrency:
+      group: gitee-notice-v1-${{ inputs.file }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: node release-operations/sync-notice-gitee-v5.cjs
+        env:
+          FILE: ${{ inputs.file }}
+          SEQ: ${{ inputs.sequence }}
+          SHA: ${{ inputs.sha256 }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
